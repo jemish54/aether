@@ -2,6 +2,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { useQuery } from '@tanstack/react-query';
 import { Link, Outlet, createRootRouteWithContext } from '@tanstack/react-router';
 import { LogoMark } from '../components/Logo';
+import { SearchBox } from '../components/SearchBox';
 import { healthQuery } from '../lib/api';
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
@@ -24,7 +25,7 @@ function RootLayout() {
   return (
     <div className="min-h-dvh">
       <header className="sticky top-0 z-20 border-b border-hairline bg-canvas/80 backdrop-blur-md">
-        <div className="mx-auto flex max-w-[1360px] flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3.5 sm:px-10">
+        <div className="mx-auto flex max-w-[1360px] flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3 sm:px-10 sm:py-3.5">
           <Link to="/" className="flex items-center gap-2.5 text-ink">
             <LogoMark />
             <span className="text-base font-semibold tracking-tight">Aether</span>
@@ -37,6 +38,9 @@ function RootLayout() {
               Settings
             </Link>
           </nav>
+          <div className="order-last flex w-full sm:order-none sm:w-auto sm:flex-[1_1_320px]">
+            <SearchBox />
+          </div>
           <ServerStatus />
         </div>
       </header>
@@ -49,7 +53,7 @@ function ServerStatus() {
   const { data, isError } = useQuery(healthQuery);
   const ok = !!data && !isError;
   return (
-    <span className="ml-auto flex items-center gap-2 rounded-full px-2.5 py-1.5 font-mono text-xs text-muted hairline">
+    <span className="ml-auto hidden items-center gap-2 rounded-full sm:flex px-2.5 py-1.5 font-mono text-xs text-muted hairline">
       <span className={`size-1.5 rounded-full ${ok ? 'bg-mint' : 'bg-amber'}`} aria-hidden="true" />
       {ok ? `Aether ${data.version}` : isError ? 'Server unreachable' : 'Connecting…'}
     </span>

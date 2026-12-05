@@ -80,7 +80,11 @@ export async function buildApp(ctx: AppContext, opts: { logger?: boolean } = {})
 
   app.setNotFoundHandler((req, reply) => {
     const isApi = req.url === '/api' || req.url.startsWith('/api/');
-    if (!isApi && env.webDir && req.method === 'GET') {
+    // Only page routes fall back to the SPA. A missing file (an old hashed chunk after an
+    // upgrade) must 404, never come back as HTML with a 200.
+    const path = req.url.split('?')[0] ?? '';
+    const isFile = path.startsWith('/assets/') || /\.[a-z0-9]{1,8}$/i.test(path);
+    if (!isApi && !isFile && env.webDir && req.method === 'GET') {
       // SPA fallback: client-side routes resolve to index.html.
       return reply.header('cache-control', 'no-cache').sendFile('index.html');
     }

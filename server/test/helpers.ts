@@ -14,9 +14,13 @@ export interface TestApp {
 }
 
 /** A fresh app on a temporary data dir. Env vars seed the defaults, as in production. */
-export async function makeApp(envVars: Record<string, string | undefined> = {}, dataDir?: string): Promise<TestApp> {
+export async function makeApp(
+  envVars: Record<string, string | undefined> = {},
+  dataDir?: string,
+  webDir: string | null = null,
+): Promise<TestApp> {
   const dir = dataDir ?? (await mkdtemp(join(tmpdir(), 'aether-test-')));
-  const env: Env = { host: '127.0.0.1', port: 0, dataDir: dir, webDir: null, logLevel: 'silent', version: 'test' };
+  const env: Env = { host: '127.0.0.1', port: 0, dataDir: dir, webDir, logLevel: 'silent', version: 'test' };
   const ctx = await createContext(env, envVars);
   const app = await buildApp(ctx, { logger: false });
   return {

@@ -5,11 +5,12 @@ import { RouterProvider, createRouter } from '@tanstack/react-router';
 import '@fontsource-variable/geist';
 import '@fontsource-variable/geist-mono';
 import './styles.css';
+import { shouldRetry } from './lib/api';
 import { routeTree } from './routeTree.gen';
 
 const queryClient = new QueryClient({
   defaultOptions: {
-    queries: { staleTime: 60_000, retry: 1, refetchOnWindowFocus: false },
+    queries: { staleTime: 60_000, retry: shouldRetry, refetchOnWindowFocus: false },
   },
 });
 
@@ -20,6 +21,8 @@ const router = createRouter({
   // Query owns caching; the router always asks it.
   defaultPreloadStaleTime: 0,
   scrollRestoration: true,
+  defaultViewTransition: true,
+  defaultPendingMs: 150,
 });
 
 declare module '@tanstack/react-router' {

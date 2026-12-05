@@ -46,3 +46,9 @@
 @utility hairline {
   border: 1px solid var(--color-hairline);
 }
+
+/* Page changes cross-fade quickly; reduced motion turns this off with the rule above. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 150ms;
+}
