@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- First-run setup wizard at `/welcome`: connects TMDB, Gopeed and Silo step by step, tests each
+  connection, syncs providers, and can be skipped or run again from Settings.
+
+### Changed
+
+- The compose stack starts with no `.env`. A one-shot `init` job creates Silo's secret key
+  (loaded through `FILE__SECRET_KEY`) and the `movies/` and `series/` folders. Gopeed runs
+  without credentials on the compose network, with its UI bound to `127.0.0.1`; all variables in
+  `.env.example` are now optional overrides.
+- Existing installs keep working: a config saved before the wizard existed counts as set up.
+- The TMDB cache is also capped at 16 MB of response text, not only at 500 responses. The
+  "In Silo" index logs a warning when a library outgrows its 50,000-title limit.
+- CI runs `scripts/compose-check.sh`: the compose stack must start with no `.env`, and Silo's
+  generated key must pass the checks Silo's image runs before loading it.
+
 ## [0.1.0] - 2026-12-05
 
 First public release.

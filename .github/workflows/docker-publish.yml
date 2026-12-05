@@ -33,8 +33,15 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the compose stack (no .env, Silo key handoff)
+        run: ./scripts/compose-check.sh
+
   image:
-    needs: test
+    needs: [test, compose]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

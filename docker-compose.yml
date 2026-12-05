@@ -1,9 +1,10 @@
-# Aether + Gopeed + Silo on one host.
-#   cp .env.example .env   # fill in the secrets
-#   docker compose up -d   # Aether on http://<host>:3000
+# Aether + Gopeed + Silo on one host. No configuration needed before the first start:
+#
+#   docker compose up -d   # then open http://<host>:3000 and follow the setup wizard
 #
 # Gopeed writes into the media tree and Silo reads the same tree at the same path
 # (/media), so the paths Aether builds are valid in both containers.
+# Every variable below is optional; see .env.example for the overrides.
 
 name: aether
 
@@ -15,16 +16,13 @@ services:
     ports:
       - "${AETHER_PORT:-3000}:3000"
     environment:
-      # Only seeds the first start; afterwards Settings in the UI is the source of truth.
+      # Pre-filled in the setup wizard. Settings in the UI is the source of truth.
       TMDB_API_KEY: ${TMDB_API_KEY:-}
       GOPEED_URL: http://gopeed:9999
-      GOPEED_TOKEN: ${GOPEED_API_TOKEN:?set GOPEED_API_TOKEN in .env}
+      GOPEED_TOKEN: ${GOPEED_API_TOKEN:-}
       SILO_URL: http://silo:8080
       SILO_JELLYFIN_URL: http://silo:8096
       SILO_API_KEY: ${SILO_API_KEY:-}
-      MOVIES_ROOT: /media/movies
-      SERIES_ROOT: /media/series
-      TAG_TMDB_FOLDERS: ${TAG_TMDB_FOLDERS:-false}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:
       # Named volume: created with the image's non-root owner, so no chown is needed.
@@ -41,15 +39,44 @@ services:
     image: liwei2633/gopeed:latest
     container_name: gopeed
     restart: unless-stopped
+    # Only Aether talks to Gopeed, over the compose network, so the API needs no
+    # credentials by default. The web UI is published on the host's loopback only.
+    # To expose it on your network, drop "127.0.0.1:" and set GOPEED_PASSWORD and
+    # GOPEED_API_TOKEN in .env (then enter the same token in Aether's Settings).
     ports:
-      - "${GOPEED_PORT:-9999}:9999"
+      - "127.0.0.1:${GOPEED_PORT:-9999}:9999"
     environment:
       GOPEED_USERNAME: ${GOPEED_USERNAME:-admin}
-      GOPEED_PASSWORD: ${GOPEED_PASSWORD:?set GOPEED_PASSWORD in .env}
-      GOPEED_APITOKEN: ${GOPEED_API_TOKEN:?set GOPEED_API_TOKEN in .env}
+      GOPEED_PASSWORD: ${GOPEED_PASSWORD:-}
+      GOPEED_APITOKEN: ${GOPEED_API_TOKEN:-}
     volumes:
       - ${MEDIA_DIR:-/mnt/hdd/media}:/media
       - ./gopeed:/app/storage
+
+  # First-start job. Silo refuses to start without a master key, so this creates a
+  # random one and keeps it in the silo-secret volume; later starts reuse it. Back it
+  # up with: docker compose cp silo:/secrets/secret_key ./silo-secret-key
+  # It also creates the movies/ and series/ folders that Silo's libraries point at.
+  init:
+    image: alpine:3.21
+    restart: "no"
+    network_mode: none
+    command:
+      - sh
+      - -c
+      - |
+        set -eu
+        mkdir -p /media/movies /media/series
+        f=/secrets/secret_key
+        if [ ! -s "$$f" ]; then
+          umask 077
+          head -c 48 /dev/urandom | base64 | tr -d '\n' > "$$f"
+          echo "created a new Silo secret key"
+        fi
+        chown 0:0 "$$f" && chmod 400 "$$f"
+    volumes:
+      - silo-secret:/secrets
+      - ${MEDIA_DIR:-/mnt/hdd/media}:/media
 
   silo:
     image: ghcr.io/silo-server/silo-server:latest
@@ -59,12 +86,17 @@ services:
       - "${SILO_PORT:-8090}:8080"   # native API and web UI
       - "8096:8096"                 # Jellyfin-compatible API (clients and Aether's badges)
     environment:
-      SECRET_KEY: ${SILO_SECRET_KEY:?set SILO_SECRET_KEY in .env}
-      MEDIA_ROOT: ${MEDIA_DIR:-/mnt/hdd/media}
+      # Loaded by the image's init as root from a root-owned file outside /config.
+      FILE__SECRET_KEY: /secrets/secret_key
       MEDIA_CONTAINER_ROOT: /media
     volumes:
       - ${MEDIA_DIR:-/mnt/hdd/media}:/media:ro
       - ./silo:/config
+      - silo-secret:/secrets:ro
+    depends_on:
+      init:
+        condition: service_completed_successfully
 
 volumes:
   aether-data:
+  silo-secret:

@@ -28,6 +28,6 @@ export const settingsRoutes: FastifyPluginAsyncTypebox<{ ctx: AppContext }> = as
         response: { 200: ConnectionTestSchema },
       },
     },
-    async (req) => testConnection(req.params.service, ctx.config.settings),
+    async (req) => testConnection(req.params.service, ctx.config.settings, { tmdbBase: ctx.tmdb.baseUrl }),
   );
 };

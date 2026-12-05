@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { createFileRoute } from '@tanstack/react-router';
-import { Check, CircleAlert, LoaderCircle, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { Link, createFileRoute } from '@tanstack/react-router';
+import { LoaderCircle, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import type { ConnectionTest, PluginsState, RefreshResult, ServiceName, Settings, SettingsPatch } from '@aether/shared';
 import { MASK_CHAR } from '@aether/shared';
 import { Chip } from '../components/Chip';
+import { ConnectionChecks } from '../components/ConnectionChecks';
 import { Switch } from '../components/Switch';
 import { ApiRequestError, pluginsQuery, send, settingsQuery } from '../lib/api';
 import { toast } from '../lib/toast';
@@ -62,7 +63,12 @@ function SettingsPage() {
       <title>Settings · Aether</title>
       <header className="flex flex-col gap-1.5">
         <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
-        <p className="text-dim">Saved to the data volume. Environment variables only seed the first start.</p>
+        <p className="text-dim">
+          Saved to the data volume.{' '}
+          <Link to="/welcome" search={{ step: 'tmdb' }} className="font-medium text-accent-soft hover:text-white">
+            Run guided setup again →
+          </Link>
+        </p>
       </header>
 
       <Section id="connections" title="Connections" hint="Each Test saves pending changes first.">
@@ -227,18 +233,7 @@ function ServiceCard({ service, title, hint, children, beforeTest }: {
         </button>
       </div>
       <div className="grid gap-4 sm:grid-cols-2">{children}</div>
-      {test.data && (
-        <ul className="flex flex-col gap-1.5 rounded-xl bg-sunken p-3 hairline" aria-live="polite">
-          {test.data.checks.map((c) => (
-            <li key={c.name} className="flex items-start gap-2 text-[13px]">
-              {c.ok ? <Check size={15} className="mt-0.5 shrink-0 text-mint" strokeWidth={3} /> : <CircleAlert size={15} className="mt-0.5 shrink-0 text-amber" />}
-              <span className="font-medium">{c.name}</span>
-              <span className="min-w-0 text-muted">{c.detail}</span>
-            </li>
-          ))}
-          <li className="font-mono text-[11px] text-muted">{test.data.latencyMs} ms</li>
-        </ul>
-      )}
+      {test.data && <ConnectionChecks result={test.data} />}
       {test.error && <p className="text-[13px] text-amber">{errorText(test.error)}</p>}
     </div>
   );

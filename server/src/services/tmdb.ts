@@ -89,11 +89,16 @@ function summary(r: RawTitle, type: MediaType): TitleSummary {
 
 export class TmdbClient {
   /** 500 entries × a few KB each: well under the memory budget. */
-  private readonly cache = new TtlCache<unknown>(500, 10 * 60_000);
+  // At most 500 responses and 16 MB of response text, whichever is reached first. Parsed
+  // JSON takes a small multiple of its text size, so this keeps the cache to tens of MB.
+  private readonly cache = new TtlCache<{ data: unknown; bytes: number }>(500, 10 * 60_000, {
+    maxWeight: 16 * 1024 * 1024,
+    weigh: (entry) => entry.bytes,
+  });
 
   constructor(
     private readonly settings: () => Readonly<Settings>,
-    private readonly baseUrl = TMDB_API,
+    readonly baseUrl = TMDB_API,
   ) {}
 
   private async get<T>(path: string, query: Record<string, string | number | undefined> = {}): Promise<T> {
@@ -101,12 +106,13 @@ export class TmdbClient {
     if (!key) throw new TmdbNotConfiguredError();
     // The cache key never includes the API key.
     const cacheKey = `${path}?${new URLSearchParams(query as Record<string, string>).toString()}`;
-    return this.cache.getOrLoad(cacheKey, async () => {
+    const entry = await this.cache.getOrLoad(cacheKey, async () => {
       const auth = tmdbAuth(key);
       const url = withQuery(`${this.baseUrl}${path}`, { language: 'en-US', ...query, ...auth.query });
-      const { data } = await requestJson<T>('TMDB', url, { headers: auth.headers, timeoutMs: 8_000 });
-      return data;
-    }) as Promise<T>;
+      const { data, bytes } = await requestJson<T>('TMDB', url, { headers: auth.headers, timeoutMs: 8_000 });
+      return { data, bytes };
+    });
+    return entry.data as T;
   }
 
   clearCache(): void {

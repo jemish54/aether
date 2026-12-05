@@ -20,6 +20,8 @@ export const SettingsSchema = Type.Object({
   tagTmdbFolders: Type.Boolean(),
   providerTimeoutMs: Type.Integer({ minimum: 2_000, maximum: 120_000 }),
   manifestUrls: Type.Array(Type.String({ pattern: '^https?://[^\\s]+$', maxLength: 2048 }), { maxItems: 50 }),
+  /** False until the first-run setup finishes (or is skipped); the UI shows onboarding until then. */
+  setupComplete: Type.Boolean(),
 });
 export type Settings = Static<typeof SettingsSchema>;
 

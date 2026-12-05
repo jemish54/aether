@@ -193,7 +193,7 @@ Only the server calls external services. Secrets never reach the browser; the se
 | Service | Calls | Auth |
 | --- | --- | --- |
 | TMDB v3 | `/trending/{movie,tv}/week`, `/{movie,tv}/popular`, `/search/multi`, `/{movie,tv}/{id}`, `/tv/{id}/season/{n}` | `api_key` query param |
-| Gopeed | `POST /api/v1/tasks`, `GET /api/v1/tasks?id=…&status=…`, `PUT /api/v1/tasks/{id}/pause`, `PUT /api/v1/tasks/{id}/continue`, `DELETE /api/v1/tasks/{id}?force=…` (`true` only for unfinished tasks: a finished file is never deleted) | `X-Api-Token` (needs `GOPEED_USERNAME`/`GOPEED_PASSWORD` set on Gopeed) |
+| Gopeed | `POST /api/v1/tasks`, `GET /api/v1/tasks?id=…&status=…`, `PUT /api/v1/tasks/{id}/pause`, `PUT /api/v1/tasks/{id}/continue`, `DELETE /api/v1/tasks/{id}?force=…` (`true` only for unfinished tasks: a finished file is never deleted) | `X-Api-Token` when `GOPEED_APITOKEN` is set; none by default on the compose network |
 | Silo native API (`:8080`) | `POST /api/v2/scan` with `{ path }` | `Authorization: Bearer sa_…` (admin API key) |
 | Silo Jellyfin API (`:8096`) | `GET /Items?Recursive=true&IncludeItemTypes=Movie,Series&Fields=ProviderIds` (1,000-row pages); episodes via `GET /Items?ParentId=<seriesId>&IncludeItemTypes=Episode&Recursive=true` | `X-Emby-Token: sa_…` |
 
@@ -330,7 +330,8 @@ All routes live under `/api`, return JSON (except SSE), and report failures as `
 | gopeed | `liwei2633/gopeed:latest` | 9999 | `/mnt/hdd/media:/media`, `./gopeed:/app/storage` |
 | silo | `ghcr.io/silo-server/silo-server:latest` | 8090→8080, 8096 | `/mnt/hdd/media:/media:ro` (`MEDIA_CONTAINER_ROOT=/media`), `./silo:/config` |
 
-- Gopeed env: `GOPEED_USERNAME`, `GOPEED_PASSWORD`, `GOPEED_APITOKEN`. Silo env: `SECRET_KEY` (required), `MEDIA_ROOT`, `MEDIA_CONTAINER_ROOT=/media`.
+- Gopeed env (all optional; blank turns auth off): `GOPEED_USERNAME`, `GOPEED_PASSWORD`, `GOPEED_APITOKEN`. Silo env: `SECRET_KEY` (required; the compose `init` job writes one to a root-owned file loaded with `FILE__SECRET_KEY`), `MEDIA_CONTAINER_ROOT=/media`.
+- First run: no `.env`. Aether redirects to the `/welcome` wizard until `setupComplete` is saved.
 - Aether reaches them at `http://gopeed:9999`, `http://silo:8080` (native) and `http://silo:8096` (Jellyfin API). The Jellyfin URL defaults to the Silo host on port 8096, so most setups set only `SILO_URL`.
 
 **CI** — `.github/workflows/docker-publish.yml`: on push to `main`, Buildx + QEMU build `linux/amd64,linux/arm64`, push `latest` and the short SHA to GHCR with the GHA cache.

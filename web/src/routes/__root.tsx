@@ -1,13 +1,19 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { useQuery } from '@tanstack/react-query';
-import { Link, Outlet, createRootRouteWithContext } from '@tanstack/react-router';
+import { Link, Outlet, createRootRouteWithContext, redirect, useRouterState } from '@tanstack/react-router';
 import { LogoMark } from '../components/Logo';
 import { SearchBox } from '../components/SearchBox';
 import { Toaster } from '../components/Toaster';
 import { TransfersButton, TransfersDrawer } from '../components/Transfers';
-import { healthQuery } from '../lib/api';
+import { healthQuery, settingsQuery } from '../lib/api';
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
+  // First run: everything leads to the setup wizard until it is finished or skipped.
+  beforeLoad: async ({ context, location }) => {
+    if (location.pathname === '/welcome') return;
+    const settings = await context.queryClient.ensureQueryData(settingsQuery).catch(() => null);
+    if (settings && !settings.setupComplete) throw redirect({ to: '/welcome', search: { step: 'welcome' } });
+  },
   component: RootLayout,
   notFoundComponent: () => (
     <main className="mx-auto max-w-[1360px] px-4 py-24 text-center sm:px-10">
@@ -24,6 +30,15 @@ const navLink =
   'rounded-lg px-3 py-1.5 text-muted transition-colors hover:text-ink data-[status=active]:bg-white/6 data-[status=active]:font-medium data-[status=active]:text-ink';
 
 function RootLayout() {
+  const onboarding = useRouterState({ select: (s) => s.location.pathname === '/welcome' });
+  if (onboarding) {
+    return (
+      <>
+        <Outlet />
+        <Toaster />
+      </>
+    );
+  }
   return (
     <div className="min-h-dvh">
       <header className="sticky top-0 z-20 border-b border-hairline bg-canvas/80 backdrop-blur-md">

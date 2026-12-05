@@ -33,6 +33,7 @@ search → pick an episode → Send best → Gopeed downloads → Silo rescans �
 - **One-click send.** Shows the exact Silo path before you send. Request headers such as Referer and User-Agent go to Gopeed with the task. HLS saves as `.mp4`.
 - **Queue a season.** Finds the best stream for every aired episode that isn't already in Silo or sent, and sends them two at a time.
 - **Transfers drawer** (press `t`). Shows progress, speed and ETA, with pause, resume and remove. Status moves through **Downloading → Scanning Silo → In Silo**. Removing a finished task never deletes the file.
+- **Guided setup.** A first-run wizard connects TMDB, Gopeed and Silo, testing each one as you go. No `.env` editing.
 - **Settings in the UI.** Connection tests, masked secrets, the library layout with a live path preview, provider repositories, and per-provider toggles.
 
 ## Quickstart
@@ -42,25 +43,22 @@ Requirements: Docker with Compose, and a media folder that both Gopeed and Silo 
 ```sh
 mkdir aether && cd aether
 curl -fsSLO https://raw.githubusercontent.com/jemish54/aether/main/docker-compose.yml
-curl -fsSL https://raw.githubusercontent.com/jemish54/aether/main/.env.example -o .env
-
-# Fill in the secrets (keep .env private: chmod 600 .env)
-sed -i "s|^GOPEED_PASSWORD=.*|GOPEED_PASSWORD=$(openssl rand -base64 24)|" .env
-sed -i "s|^GOPEED_API_TOKEN=.*|GOPEED_API_TOKEN=$(openssl rand -hex 24)|" .env
-sed -i "s|^SILO_SECRET_KEY=.*|SILO_SECRET_KEY=$(openssl rand -hex 32)|" .env
-$EDITOR .env        # TMDB_API_KEY and MEDIA_DIR
-
-mkdir -p "$(grep ^MEDIA_DIR .env | cut -d= -f2)"/{movies,series}
 docker compose up -d
 ```
 
-Then:
+There is nothing to configure first. On the first start, a one-shot `init` job creates Silo's secret key and the `movies/` and `series/` folders. To use a different media folder, run `MEDIA_DIR=/srv/media docker compose up -d` or set it in a `.env` file (see [`.env.example`](.env.example)).
 
-1. Open Silo at `http://<host>:8090`. Add libraries for `/media/movies` and `/media/series`, and create an admin API key (`sa_…`).
-2. Open Aether at `http://<host>:3000` → **Settings**. Paste the Silo key and press **Test** on each connection.
-3. Search for something, pick an episode, and press **Send best to Gopeed**.
+Then open Aether at `http://<host>:3000`. A setup wizard walks you through each connection and tests it as you go:
 
-Aether syncs the default Nuvio provider repository on first start. You can add more in **Settings → Providers**.
+1. **Discovery.** Paste a free [TMDB API key](https://www.themoviedb.org/settings/api).
+2. **Downloads.** Gopeed is already filled in (`http://gopeed:9999`). Press **Test and continue**.
+3. **Library.** Open Silo at `http://<host>:8090`, create the admin account, and add libraries for `/media/movies` and `/media/series`. Then go to **Admin → API keys**, create a key (`sa_…`), and paste it into the wizard.
+4. **Providers.** The default Nuvio provider repository syncs on its own. You can add more later.
+
+Every step can be skipped and finished later in **Settings**, which also has **Run guided setup again**. Then search for something, pick an episode, and press **Send best to Gopeed**.
+
+> Back up Silo's secret key along with `./silo`: Silo can't decrypt its stored credentials without it.
+> `docker compose cp silo:/secrets/secret_key ./silo-secret-key && chmod 600 ./silo-secret-key`
 
 ## Library layout
 
@@ -78,7 +76,7 @@ Silo identifies titles from folder names, so Aether writes exactly this layout:
 
 ## Configuration
 
-Environment variables seed **Settings** on the first start only. After that, the UI is the source of truth, stored in `/app/data/config.json` (mode 600).
+Nothing is required: everything can be set in the setup wizard or in **Settings**. Environment variables only pre-fill those settings on the first start. After that, the UI is the source of truth, stored in `/app/data/config.json` (mode 600).
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
@@ -97,7 +95,7 @@ Environment variables seed **Settings** on the first start only. After that, the
 | `DATA_DIR` | `/app/data` | Settings, provider scripts, tracked tasks |
 | `LOG_LEVEL` | `info` | `fatal` … `trace`, or `silent` |
 
-The compose file adds `MEDIA_DIR`, `GOPEED_USERNAME`, `GOPEED_PASSWORD`, `GOPEED_API_TOKEN`, `SILO_SECRET_KEY` and port overrides. See [`.env.example`](.env.example).
+The compose file adds `MEDIA_DIR`, port overrides, and optional Gopeed credentials (`GOPEED_API_TOKEN`, `GOPEED_USERNAME`, `GOPEED_PASSWORD`). Gopeed runs without credentials by default because only Aether reaches its API, over the compose network, and its web UI is published on `127.0.0.1` only. Set the credentials before you publish Gopeed's port on your network. See [`.env.example`](.env.example).
 
 ## Architecture
 
@@ -116,11 +114,11 @@ flowchart LR
 - **One process, one port.** Fastify serves the API and the built UI. The server is bundled with esbuild into one file, and the image ships no `node_modules`.
 - **Providers** are Nuvio-compatible JavaScript plugins. Each run gets a fresh `vm` context with `fetch`, `axios`, `cheerio`, `crypto-js` and a `require` shim. String code generation is off, synchronous work is capped at 500 ms, and every run has its own abort signal and timer cleanup.
 - **Only the server talks to upstreams.** Secrets never reach the browser: the settings API returns them masked, and logs redact auth headers.
-- **Bounded memory.**
-  - A 500-entry TMDB cache.
-  - A cached Silo index of TMDB ids.
-  - Compiled provider scripts reused across runs.
-  - Gopeed polled only while an Aether task is unfinished.
+- **Bounded memory.** Nothing grows with uptime:
+  - TMDB responses are cached for 10 minutes, up to 500 responses or 16 MB of response text, whichever comes first.
+  - The "In Silo" index maps TMDB ids to Silo items, about 100 bytes per title. It is rebuilt every 5 minutes and after each scan, and holds up to 50,000 titles (a warning is logged past that).
+  - Provider scripts are compiled once and reused, one per enabled provider. Each run gets a fresh sandbox that is released when it ends.
+  - Gopeed is polled only while an Aether task is unfinished.
 
 Measured on the published image: **54 MiB** at idle with 29 providers synced, and a **103 MiB** peak while all 29 run for one title.
 
@@ -146,6 +144,7 @@ npm run dev:server    # API on :3000 (tsx watch)
 npm run dev:web       # UI on :5173, proxies /api
 npm run typecheck && npm test && npm run build
 scripts/smoke.sh http://127.0.0.1:3000
+scripts/compose-check.sh   # Docker: the stack starts with no .env, Silo's key handoff works
 ```
 
 The workspaces are `shared` (TypeBox schemas and types shared by both sides), `server` (Fastify) and `web` (React 19, Vite, Tailwind 4).

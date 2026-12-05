@@ -47,6 +47,7 @@ export function defaultsFromEnv(env: EnvVars): Settings {
       .split(',')
       .map((u) => u.trim())
       .filter(Boolean),
+    setupComplete: false,
   });
 }
 
@@ -132,7 +133,12 @@ export class ConfigStore {
     const file = (raw ?? {}) as Partial<ConfigFile>;
     const providers =
       file.providers && typeof file.providers === 'object' ? (file.providers as Record<string, ProviderState>) : {};
-    return new ConfigStore(path, { version: 1, settings: mergeValid(defaults, file.settings), providers });
+    const settings = mergeValid(defaults, file.settings);
+    // Installs from before onboarding existed already have a config file: don't send them through setup again.
+    if (raw !== null && (file.settings as Partial<Settings> | undefined)?.setupComplete === undefined) {
+      settings.setupComplete = true;
+    }
+    return new ConfigStore(path, { version: 1, settings, providers });
   }
 
   get settings(): Readonly<Settings> {

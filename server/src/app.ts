@@ -61,6 +61,7 @@ export async function buildApp(ctx: AppContext, opts: { logger?: boolean } = {})
   await app.register(downloadRoutes, { prefix: '/api', ctx });
 
   ctx.transfers.log = app.log;
+  ctx.silo.log = app.log;
   app.addHook('onReady', async () => ctx.transfers.start());
   app.addHook('onClose', async () => ctx.transfers.stop());
 

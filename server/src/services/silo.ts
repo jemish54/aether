@@ -40,6 +40,9 @@ export class SiloService {
   private readonly index = new TtlCache<LibraryIndex>(1, 5 * 60_000);
   private readonly episodes = new TtlCache<Record<string, number[]>>(100, 2 * 60_000);
 
+  /** Set by the app to its logger. */
+  log: { warn(obj: object, msg: string): void } = { warn() {} };
+
   constructor(private readonly settings: () => Readonly<Settings>) {}
 
   /** Jellyfin API reachable for lookups. */
@@ -85,6 +88,12 @@ export class SiloService {
         }
         const total = data?.TotalRecordCount ?? 0;
         if (items.length < PAGE || (page + 1) * PAGE >= total) break;
+        if (page === MAX_PAGES - 1) {
+          this.log.warn(
+            { indexed: MAX_PAGES * PAGE, total },
+            'Silo library is larger than the In Silo index holds; titles past the limit show no badge',
+          );
+        }
       }
       return map;
     });

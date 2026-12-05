@@ -21,11 +21,11 @@ function failure(name: string, err: unknown, hints: Record<number, string> = {})
   return { name, ok: false, detail: err instanceof Error ? err.message : String(err) };
 }
 
-async function testTmdb(s: Settings): Promise<Check[]> {
+async function testTmdb(s: Settings, tmdbBase = TMDB_API): Promise<Check[]> {
   if (!s.tmdbApiKey) return [{ name: 'API key', ok: false, detail: 'TMDB API key is not set' }];
   const auth = tmdbAuth(s.tmdbApiKey);
   try {
-    await requestJson('TMDB', withQuery(`${TMDB_API}/configuration`, auth.query), {
+    await requestJson('TMDB', withQuery(`${tmdbBase}/configuration`, auth.query), {
       headers: auth.headers,
       timeoutMs: TIMEOUT,
     });
@@ -122,9 +122,13 @@ const runners: Record<ServiceName, (s: Settings) => Promise<Check[]>> = {
   silo: testSilo,
 };
 
-export async function testConnection(service: ServiceName, settings: Settings): Promise<ConnectionTest> {
+export async function testConnection(
+  service: ServiceName,
+  settings: Settings,
+  opts: { tmdbBase?: string } = {},
+): Promise<ConnectionTest> {
   const started = performance.now();
-  const checks = await runners[service](settings);
+  const checks = service === 'tmdb' ? await testTmdb(settings, opts.tmdbBase) : await runners[service](settings);
   return {
     service,
     ok: checks.every((c) => c.ok),

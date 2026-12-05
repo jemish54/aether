@@ -43,6 +43,8 @@ function describe(err: unknown): string {
 export interface JsonResponse<T> {
   status: number;
   data: T;
+  /** Length of the response body as text, a cheap proxy for its size in memory. */
+  bytes: number;
 }
 
 export async function requestJson<T>(
@@ -78,7 +80,7 @@ export async function requestJson<T>(
   if (!res.ok) {
     throw new UpstreamError(service, res.status, `${service} responded ${res.status} for ${safeUrl(url)}`);
   }
-  return { status: res.status, data: data as T };
+  return { status: res.status, data: data as T, bytes: text.length };
 }
 
 /** An error whose status, code and message are safe to show the client as-is. */
