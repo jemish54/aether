@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="web/public/favicon.svg" width="64" height="64" alt="">
+  <img src="web/public/logo.png" width="72" height="72" alt="Aether">
 </p>
 
 <h1 align="center">Aether</h1>
