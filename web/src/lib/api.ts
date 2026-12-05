@@ -3,11 +3,14 @@ import type {
   Health,
   ListName,
   MediaType,
+  PluginsState,
   SeasonDetail,
+  Settings,
   SiloLookup,
   SiloSeries,
   TitleDetail,
   TitleList,
+  Transfers,
 } from '@aether/shared';
 import { libraryKey } from '@aether/shared';
 import { keepPreviousData, queryOptions } from '@tanstack/react-query';
@@ -109,3 +112,28 @@ export const siloSeriesQuery = (tmdbId: number) =>
     staleTime: 60_000,
     retry: false,
   });
+
+export const transfersQuery = (fast: boolean) =>
+  queryOptions({
+    queryKey: ['transfers'],
+    queryFn: () => api<Transfers>('/transfers'),
+    // Fast while someone is watching or something is moving; slow otherwise.
+    refetchInterval: (q) => {
+      if (fast) return 2_000;
+      const active = q.state.data?.tasks.some((t) => t.status === 'running' || t.status === 'wait' || t.scan === 'pending');
+      return active ? 5_000 : 30_000;
+    },
+    refetchIntervalInBackground: false,
+    retry: false,
+  });
+
+export const settingsQuery = queryOptions({
+  queryKey: ['settings'],
+  queryFn: () => api<Settings>('/settings'),
+  staleTime: 5 * 60_000,
+});
+
+export const pluginsQuery = queryOptions({
+  queryKey: ['plugins'],
+  queryFn: () => api<PluginsState>('/plugins'),
+});

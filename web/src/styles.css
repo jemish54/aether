@@ -52,3 +52,12 @@
 ::view-transition-new(root) {
   animation-duration: 150ms;
 }
+
+@theme {
+  --animate-fade-in: fade-in 150ms ease-out;
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+}

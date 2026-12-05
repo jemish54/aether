@@ -4,10 +4,11 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { Check } from 'lucide-react';
 import { Chip } from '../components/Chip';
 import { EpisodeList, EpisodeListSkeleton } from '../components/EpisodeList';
+import { QueueSeason } from '../components/QueueSeason';
 import { Notice } from '../components/Notice';
 import { StreamPanel } from '../components/StreamPanel';
 import { TitleHero, TitleHeroSkeleton } from '../components/TitleHero';
-import { seasonQuery, siloSeriesQuery, titleQuery } from '../lib/api';
+import { seasonQuery, siloSeriesQuery, titleQuery, transfersQuery } from '../lib/api';
 import { episodeCode, upcoming } from '../lib/format';
 
 interface TvSearch {
@@ -48,12 +49,28 @@ function SeriesPage() {
     () => new Set(season !== undefined ? (silo.data?.seasons[String(season)] ?? []) : []),
     [silo.data, season],
   );
+  const transfers = useQuery(transfersQuery(false));
+  // Episodes already handed to Gopeed (and not failed) are never queued twice.
+  const inFlight = useMemo(
+    () =>
+      new Set(
+        (transfers.data?.tasks ?? [])
+          .filter((t) => t.media?.tmdbId === id && t.media.season === season && t.status !== 'error' && t.media.episode !== undefined)
+          .map((t) => t.media?.episode as number),
+      ),
+    [transfers.data, id, season],
+  );
   const episodes = seasonData.data?.episodes ?? [];
   // Default pick: the first aired episode not yet in Silo.
   const episode =
     search.episode ??
     (episodes.find((e) => !haveInSeason.has(e.number) && !upcoming(e.airDate)) ?? episodes[0])?.number;
   const current = episodes.find((e) => e.number === episode);
+  const missing = useMemo(
+    () =>
+      episodes.filter((e) => !haveInSeason.has(e.number) && !inFlight.has(e.number) && !upcoming(e.airDate)).map((e) => e.number),
+    [episodes, haveInSeason, inFlight],
+  );
 
   const pickEpisode = useCallback(
     (n: number) => void navigate({ search: (prev) => ({ ...prev, season, episode: n }), replace: true, resetScroll: false }),
@@ -107,19 +124,29 @@ function SeriesPage() {
               );
             })}
           </div>
+          {season !== undefined && seasonData.data && (
+            <div className="flex items-center justify-between gap-3 pl-1">
+              <span className="min-w-0 truncate font-mono text-xs text-muted">
+                {episodes.length} episodes
+                {missing.length > 0 && missing.length < episodes.length ? ` · ${missing.length} to get` : ''}
+              </span>
+              <QueueSeason tmdbId={id} title={detail.title} year={detail.year} season={season} episodes={missing} />
+            </div>
+          )}
           {seasonData.isError ? (
             <Notice error={seasonData.error} />
           ) : seasonData.isPending ? (
             <EpisodeListSkeleton />
           ) : (
-            <EpisodeList episodes={episodes} selected={episode} inSilo={haveInSeason} onSelect={pickEpisode} />
+            <EpisodeList episodes={episodes} selected={episode} inSilo={haveInSeason} inFlight={inFlight} onSelect={pickEpisode} />
           )}
         </aside>
         <StreamPanel
-          type="tv"
-          tmdbId={id}
-          season={season}
-          episode={episode}
+          media={
+            season !== undefined && episode !== undefined && current
+              ? { type: 'tv', tmdbId: id, title: detail.title, year: detail.year, season, episode }
+              : null
+          }
           heading={current ? `Streams · ${episodeCode(current.season, current.number)} ${current.title}` : 'Streams'}
         />
       </main>

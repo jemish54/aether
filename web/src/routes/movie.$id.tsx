@@ -41,7 +41,10 @@ function MoviePage() {
         }
       />
       <main className="mx-auto flex max-w-[1360px] px-4 pt-7 pb-24 sm:px-10">
-        <StreamPanel type="movie" tmdbId={id} heading="Streams" />
+        <StreamPanel
+          heading="Streams"
+          media={{ type: 'movie', tmdbId: id, title: detail.title, year: detail.year }}
+        />
       </main>
     </>
   );

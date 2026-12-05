@@ -8,11 +8,13 @@ export function EpisodeList({
   episodes,
   selected,
   inSilo,
+  inFlight,
   onSelect,
 }: {
   episodes: Episode[];
   selected: number | undefined;
   inSilo: Set<number>;
+  inFlight?: Set<number>;
   onSelect: (episode: number) => void;
 }) {
   const list = useRef<HTMLDivElement>(null);
@@ -23,6 +25,8 @@ export function EpisodeList({
       if ((e.key !== 'j' && e.key !== 'k') || e.metaKey || e.ctrlKey || e.altKey) return;
       const t = e.target as HTMLElement;
       if (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName)) return;
+      // Inside the stream inspector, j/k move through streams instead.
+      if (t.closest('[data-stream-panel]')) return;
       const i = episodes.findIndex((ep) => ep.number === selected);
       const next = episodes[Math.min(episodes.length - 1, Math.max(0, i + (e.key === 'j' ? 1 : -1)))];
       if (next && next.number !== selected) {
@@ -66,6 +70,8 @@ export function EpisodeList({
                 <Check size={11} strokeWidth={3} aria-hidden="true" />
                 Silo
               </Chip>
+            ) : inFlight?.has(ep.number) ? (
+              <Chip variant="muted" className="!text-accent-soft">Sent</Chip>
             ) : future ? (
               <Chip variant="muted">Upcoming</Chip>
             ) : null}

@@ -21,7 +21,6 @@ const router = createRouter({
   // Query owns caching; the router always asks it.
   defaultPreloadStaleTime: 0,
   scrollRestoration: true,
-  defaultViewTransition: true,
   defaultPendingMs: 150,
 });
 

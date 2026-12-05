@@ -3,6 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, Outlet, createRootRouteWithContext } from '@tanstack/react-router';
 import { LogoMark } from '../components/Logo';
 import { SearchBox } from '../components/SearchBox';
+import { Toaster } from '../components/Toaster';
+import { TransfersButton, TransfersDrawer } from '../components/Transfers';
 import { healthQuery } from '../lib/api';
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
@@ -41,10 +43,15 @@ function RootLayout() {
           <div className="order-last flex w-full sm:order-none sm:w-auto sm:flex-[1_1_320px]">
             <SearchBox />
           </div>
-          <ServerStatus />
+          <div className="ml-auto flex items-center gap-2">
+            <ServerStatus />
+            <TransfersButton />
+          </div>
         </div>
       </header>
       <Outlet />
+      <TransfersDrawer />
+      <Toaster />
     </div>
   );
 }
@@ -53,7 +60,7 @@ function ServerStatus() {
   const { data, isError } = useQuery(healthQuery);
   const ok = !!data && !isError;
   return (
-    <span className="ml-auto hidden items-center gap-2 rounded-full sm:flex px-2.5 py-1.5 font-mono text-xs text-muted hairline">
+    <span className="hidden items-center gap-2 rounded-full sm:flex px-2.5 py-1.5 font-mono text-xs text-muted hairline">
       <span className={`size-1.5 rounded-full ${ok ? 'bg-mint' : 'bg-amber'}`} aria-hidden="true" />
       {ok ? `Aether ${data.version}` : isError ? 'Server unreachable' : 'Connecting…'}
     </span>
