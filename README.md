@@ -9,6 +9,15 @@
   Self-hosted, single container, ~50 MB of memory at idle.
 </p>
 
+<p align="center">
+  <a href="https://github.com/jemish54/aether/actions/workflows/docker-publish.yml"><img alt="CI" src="https://github.com/jemish54/aether/actions/workflows/docker-publish.yml/badge.svg"></a>
+  <a href="https://github.com/jemish54/aether/pkgs/container/aether"><img alt="Image" src="https://img.shields.io/badge/ghcr.io-jemish54%2Faether-7c83ff"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-c9ced8"></a>
+</p>
+
+> **Status: early (0.1).** Aether works end to end, but expect rough edges and breaking changes before 1.0.
+> Feedback and bug reports are welcome.
+
 ---
 
 Aether puts three tools in one flow: **TMDB** for discovery, **Nuvio provider plugins** for streams, and **Gopeed** for downloads. It names every file the way **Silo** expects, then asks Silo to rescan once the download finishes.
@@ -147,6 +156,33 @@ The workspaces are `shared` (TypeBox schemas and types shared by both sides), `s
 - Provider plugins run third-party code in a `node:vm` sandbox. That limits what a plugin can reach, but it is not a security boundary. Only add repositories you trust.
 - A remove from Aether deletes files only for unfinished downloads. Silo scans are accepted only for paths inside the configured media roots.
 
+## Contributing
+
+Bug reports, ideas and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md), and
+please follow the [Code of Conduct](CODE_OF_CONDUCT.md). Report security issues privately as described
+in [SECURITY.md](SECURITY.md). Release notes are in [CHANGELOG.md](CHANGELOG.md).
+
+## Disclaimer
+
+Aether is a personal media organizer. It does not host, store, index or distribute any media, and it
+ships with no streaming sources of its own. Stream links come from third-party provider repositories
+that you choose to add, and downloads are performed by your own Gopeed instance.
+
+You are responsible for how you use it. Only download content you have the right to access under the
+laws of your country, and respect the terms of the services you connect. The authors do not endorse
+or encourage copyright infringement and accept no liability for misuse.
+
+## Acknowledgements
+
+<img src="https://www.themoviedb.org/assets/2/v4/logos/v2/blue_short-8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c.svg" height="14" alt="TMDB">
+This product uses the TMDB API but is not endorsed or certified by TMDB.
+
+- [TMDB](https://www.themoviedb.org) for metadata and artwork.
+- [Gopeed](https://github.com/GopeedLab/gopeed) for downloads, and [Silo](https://github.com/silo-server) for the library.
+- The [Nuvio](https://github.com/tapframe/NuvioMobile) provider format. Aether implements the same plugin
+  contract independently and contains no Nuvio code.
+- Aether is not affiliated with TMDB, Gopeed, Silo, Nuvio or Jellyfin.
+
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) © jemish54

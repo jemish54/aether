@@ -2,8 +2,17 @@
   "name": "aether",
   "version": "0.1.0",
   "private": true,
-  "description": "Minimal media discovery and stream routing: TMDB → Nuvio providers → Gopeed → Silo.",
+  "description": "Minimal media discovery and stream routing: TMDB \u2192 Nuvio providers \u2192 Gopeed \u2192 Silo.",
   "license": "MIT",
+  "author": "jemish54",
+  "homepage": "https://github.com/jemish54/aether#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jemish54/aether.git"
+  },
+  "bugs": {
+    "url": "https://github.com/jemish54/aether/issues"
+  },
   "type": "module",
   "workspaces": [
     "shared",

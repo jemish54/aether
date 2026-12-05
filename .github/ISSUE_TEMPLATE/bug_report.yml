@@ -1,0 +1,59 @@
+name: Bug report
+description: Something in Aether does not work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Please remove API keys, tokens and private URLs from anything you paste.
+        A provider returning no streams for a title is usually a provider issue: please report it to that provider's repository.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a series page
+        2. Pick S01E02
+        3. Press Send best
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Aether version
+      description: Shown in the header pill, or `docker inspect` the image tag or digest.
+      placeholder: 0.1.0 / sha-43fa242
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Discover / search / title pages
+        - Stream inspector / providers
+        - Sending to Gopeed / transfers
+        - Silo badges / scans
+        - Settings
+        - Docker / deployment
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: env
+    attributes:
+      label: Environment
+      description: Host OS and architecture, Docker version, Gopeed and Silo versions, browser.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: "`docker logs aether --tail 100`, with secrets removed."
+      render: text

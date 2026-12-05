@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/jemish54/aether/security/advisories/new
+    about: Please report security issues privately, not as a public issue.
+  - name: Nuvio provider issues
+    url: https://github.com/yoruix/nuvio-providers/issues
+    about: A provider returning no or broken streams belongs with the provider repository.

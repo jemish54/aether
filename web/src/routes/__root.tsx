@@ -50,6 +50,15 @@ function RootLayout() {
         </div>
       </header>
       <Outlet />
+      <footer className="mx-auto max-w-[1360px] px-4 pb-10 sm:px-10">
+        <p className="border-t border-hairline pt-6 text-xs text-muted">
+          Metadata and images from{' '}
+          <a href="https://www.themoviedb.org" target="_blank" rel="noreferrer" className="text-dim hover:text-ink">
+            TMDB
+          </a>
+          . This product uses the TMDB API but is not endorsed or certified by TMDB.
+        </p>
+      </footer>
       <TransfersDrawer />
       <Toaster />
     </div>
