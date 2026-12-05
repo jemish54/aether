@@ -34,3 +34,15 @@ export const upcoming = (date: string | null) => !!date && Date.parse(date) > Da
 /** Deterministic dark tone for a title without artwork. */
 const TONES = ['#1b2033', '#23192b', '#14262a', '#2a2118', '#1a1f2e', '#261a1e', '#18222b', '#202020'];
 export const tone = (id: number) => TONES[id % TONES.length] as string;
+
+/** A source URL for display: path segments that look like configuration (keys, options) are hidden. */
+export function redactUrl(url: string): string {
+  try {
+    const u = new URL(url);
+    const parts = u.pathname.split('/').filter(Boolean);
+    const shown = parts.map((p, i) => (i === parts.length - 1 && /\.json$/i.test(p) ? p : p.length > 24 || /[=|%,]/.test(p) ? '…' : p));
+    return `${u.host}/${shown.join('/')}`;
+  } catch {
+    return url;
+  }
+}

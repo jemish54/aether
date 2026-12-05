@@ -8,6 +8,20 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Stremio addons as provider sources**, next to Nuvio repositories. Paste any addon manifest
+  URL, or a `stremio://` install link, where repositories are added. Aether reads the manifest to
+  tell the kinds apart. Addons are asked by IMDb id (from TMDB) or TMDB id, and their torrents
+  keep their file index: Gopeed downloads only that file (`selectFiles`), so a season pack
+  yields just the episode. Seeders, sizes, file names and proxy headers come from the addon's
+  stream objects. Links on an addon's own host are never link-checked, since they may be debrid
+  resolve endpoints. Configured addon URLs are shown with their path redacted (they can hold API
+  keys).
+- Streams are deduplicated across all sources: the same torrent (info hash) or link from a
+  second provider is credited on the first (**+1** on its provider badge) instead of listed
+  twice. When the second copy names the file inside a torrent and the first did not, the file
+  index is kept.
+- Each provider keeps its best 25 streams per resolution, in its own ranking (torrent addons
+  answer with hundreds).
 - Stream rows show audio languages, read from each release name (e.g. `[Hindi … + English …]`).
 - Direct links are checked while a search runs, with one 1-byte range request each: streams get
   their exact size, and links that turn out to be web pages or dead are marked and skipped by

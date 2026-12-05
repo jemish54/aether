@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { ConnectionTest, ServiceName, Settings, SettingsPatch } from '@aether/shared';
 import { ConnectionChecks } from '../components/ConnectionChecks';
+import { redactUrl } from '../lib/format';
 import { Field } from '../components/Field';
 import { LogoMark } from '../components/Logo';
 import { OrbitArt } from '../components/Orbit';
@@ -452,8 +453,8 @@ function ProvidersStep({ onBack, onDone }: { onBack: () => void; onDone: () => v
       title="Stream providers"
       intro={
         <>
-          Providers find streams for a title. Aether starts with the community Nuvio repository; you can add your own or
-          switch providers off later in Settings.
+          Providers find streams for a title. Aether starts with the community Nuvio repository. In Settings you can add
+          more Nuvio repositories or Stremio addons (Torrentio, for one), and switch providers off.
         </>
       }
       onBack={onBack}
@@ -465,16 +466,16 @@ function ProvidersStep({ onBack, onDone }: { onBack: () => void; onDone: () => v
           <div key={r.url} className="flex items-center gap-3 rounded-xl bg-sunken px-4 py-3 hairline">
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="font-medium">{r.name || 'Provider repository'}</span>
-              <span className="truncate font-mono text-[11px] text-muted" title={r.error ?? r.url}>
-                {r.error ?? r.url}
+              <span className="truncate font-mono text-[11px] text-muted" title={r.error ?? redactUrl(r.url)}>
+                {r.error ?? redactUrl(r.url)}
               </span>
             </div>
             <span className={`shrink-0 font-mono text-xs ${r.error ? 'text-amber' : 'text-silver'}`}>
-              {r.error ? 'error' : `${r.providerCount} providers`}
+              {r.error ? 'error' : r.kind === 'stremio' ? 'Stremio addon' : `${r.providerCount} providers`}
             </span>
           </div>
         ))}
-        {data && data.repos.length === 0 && <p className="text-[13px] text-muted">No repositories yet. Add one in Settings → Providers.</p>}
+        {data && data.repos.length === 0 && <p className="text-[13px] text-muted">No sources yet. Add a Nuvio repository or a Stremio addon in Settings → Providers.</p>}
       </div>
       <div className="flex items-center justify-between gap-3">
         <span className="flex items-center gap-2 text-[13px] text-dim" aria-live="polite">

@@ -3,9 +3,18 @@ import { Type, type Static } from 'typebox';
 export const MediaTypeSchema = Type.Union([Type.Literal('movie'), Type.Literal('tv')]);
 export type MediaType = Static<typeof MediaTypeSchema>;
 
+/**
+ * Where providers come from. A source is a manifest URL: a Nuvio repository (JS scrapers run in
+ * a sandbox) or a Stremio addon (streams fetched over its HTTP API). Aether tells them apart from
+ * the manifest itself.
+ */
+export const SourceKindSchema = Type.Union([Type.Literal('nuvio'), Type.Literal('stremio')]);
+export type SourceKind = Static<typeof SourceKindSchema>;
+
 export const ProviderInfoSchema = Type.Object({
   /** `<manifest url lowercased>:<id>`, the same key the Nuvio app uses. */
   key: Type.String(),
+  kind: SourceKindSchema,
   id: Type.String(),
   name: Type.String(),
   version: Type.String(),
@@ -25,6 +34,8 @@ export type ProviderInfo = Static<typeof ProviderInfoSchema>;
 
 export const RepoInfoSchema = Type.Object({
   url: Type.String(),
+  /** null until the manifest has been fetched once. */
+  kind: Type.Union([SourceKindSchema, Type.Null()]),
   name: Type.String(),
   version: Type.String(),
   providerCount: Type.Integer(),
@@ -89,6 +100,10 @@ export interface Stream {
    * server resolved it to the file. Lets a send look again if the file link has expired.
    */
   pageUrl: string | null;
+  /** For a torrent: the file to download inside it (Stremio's fileIdx). null: the whole torrent. */
+  fileIdx: number | null;
+  /** Other providers that returned this same stream (same torrent, or same link). */
+  alsoFrom: string[];
 }
 
 export const StreamQuerySchema = Type.Object({
@@ -116,6 +131,13 @@ export interface StreamEvents {
     pageUrl?: string;
     /** Audio languages read from the file name the server reported, when the release info had none. */
     languages?: string[];
+  };
+  /** A later provider returned a stream already shown: credited to it instead of repeated. */
+  'stream:also': {
+    id: string;
+    provider: string;
+    /** The later copy names the file inside the torrent, where the first did not. */
+    fileIdx?: number;
   };
   done: { total: number; durationMs: number; answered: number; failed: number; timedOut: number };
 }

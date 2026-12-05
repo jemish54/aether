@@ -1,13 +1,14 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, createFileRoute } from '@tanstack/react-router';
-import { LoaderCircle, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { LoaderCircle, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import type { ConnectionTest, PluginsState, RefreshResult, ServiceName, Settings, SettingsPatch } from '@aether/shared';
 import { MASK_CHAR } from '@aether/shared';
 import { Chip } from '../components/Chip';
 import { ConnectionChecks } from '../components/ConnectionChecks';
 import { Switch } from '../components/Switch';
 import { ApiRequestError, pluginsQuery, send, settingsQuery } from '../lib/api';
+import { redactUrl } from '../lib/format';
 import { toast } from '../lib/toast';
 
 export const Route = createFileRoute('/settings')({
@@ -245,6 +246,12 @@ function Providers() {
   const [repoUrl, setRepoUrl] = useState('');
   const [filter, setFilter] = useState('');
   const [removing, setRemoving] = useState<string | null>(null);
+  // An unanswered remove goes away by itself (blur is unreliable on phones).
+  useEffect(() => {
+    if (!removing) return;
+    const id = setTimeout(() => setRemoving(null), 6_000);
+    return () => clearTimeout(id);
+  }, [removing]);
   const setState = (s: PluginsState) => qc.setQueryData(['plugins'], s);
 
   const sync = useMutation({
@@ -269,7 +276,7 @@ function Providers() {
       setRepoUrl('');
       void qc.invalidateQueries({ queryKey: ['settings'] });
     },
-    onError: (err) => toast({ tone: 'error', title: 'Repository not added', detail: errorText(err) }),
+    onError: (err) => toast({ tone: 'error', title: 'Source not added', detail: errorText(err) }),
   });
   const removeRepo = useMutation({
     mutationFn: (url: string) => send<PluginsState>('DELETE', `/plugins/repos?url=${encodeURIComponent(url)}`),
@@ -277,7 +284,7 @@ function Providers() {
       setState(s);
       void qc.invalidateQueries({ queryKey: ['settings'] });
     },
-    onError: (err) => toast({ tone: 'error', title: 'Repository not removed', detail: errorText(err) }),
+    onError: (err) => toast({ tone: 'error', title: 'Source not removed', detail: errorText(err) }),
   });
   const toggle = useMutation({
     mutationFn: ({ key, enabled }: { key: string; enabled: boolean }) => send<PluginsState>('PATCH', `/plugins/${encodeURIComponent(key)}`, { enabled }),
@@ -296,7 +303,11 @@ function Providers() {
     <Section
       id="providers"
       title="Providers"
-      hint={data ? `${enabled} of ${data.providers.length} enabled · Nuvio provider repositories run in a sandbox.` : undefined}
+      hint={
+        data
+          ? `${enabled} of ${data.providers.length} enabled · Sources are Nuvio repositories (scrapers run in a sandbox) and Stremio addons. The same stream found twice is shown once.`
+          : undefined
+      }
       action={
         <button
           type="button"
@@ -314,16 +325,23 @@ function Providers() {
           <div key={r.url} className="flex items-center gap-3 border-b border-hairline px-5 py-3.5">
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="flex items-center gap-2 font-medium">
-                {r.name || 'Repository'}
-                {r.version && <span className="font-mono text-[11px] text-muted">v{r.version}</span>}
-                {r.error ? <Chip variant="amber">error</Chip> : <Chip variant="muted">{r.providerCount} providers</Chip>}
+                <span className="truncate">{r.name || 'Source'}</span>
+                {r.version && <span className="shrink-0 font-mono text-[11px] text-muted">v{r.version}</span>}
+                {r.kind && <Chip variant="outline">{r.kind === 'stremio' ? 'Stremio addon' : 'Nuvio'}</Chip>}
+                {r.error ? <Chip variant="amber">error</Chip> : r.kind === 'nuvio' && <Chip variant="muted">{r.providerCount} providers</Chip>}
               </span>
-              <span className="truncate font-mono text-[11px] text-muted" title={r.error ?? r.url}>{r.error ?? r.url}</span>
+              {/* Addon URLs can hold API keys (debrid, say): the path is shown redacted. */}
+              <span className="truncate font-mono text-[11px] text-muted" title={r.error ?? redactUrl(r.url)}>{r.error ?? redactUrl(r.url)}</span>
             </div>
             {removing === r.url ? (
-              <button type="button" autoFocus onBlur={() => setRemoving(null)} onClick={() => removeRepo.mutate(r.url)} className="h-8 rounded-lg bg-amber/15 px-2.5 text-xs font-medium text-amber">
-                Remove
-              </button>
+              <span className="flex shrink-0 items-center gap-1">
+                <button type="button" autoFocus onClick={() => removeRepo.mutate(r.url)} className="h-8 rounded-lg bg-amber/15 px-2.5 text-xs font-medium text-amber">
+                  Remove
+                </button>
+                <button type="button" aria-label="Keep it" title="Keep it" onClick={() => setRemoving(null)} className="grid size-8 place-items-center rounded-lg text-muted hover:bg-white/6 hover:text-ink">
+                  <X size={15} />
+                </button>
+              </span>
             ) : (
               <button type="button" aria-label={`Remove ${r.name || r.url}`} onClick={() => setRemoving(r.url)} className="grid size-8 place-items-center rounded-lg text-muted hover:bg-white/6 hover:text-ink">
                 <Trash2 size={15} />
@@ -338,7 +356,7 @@ function Providers() {
             if (repoUrl.trim()) addRepo.mutate(repoUrl.trim());
           }}
         >
-          <input className={`${input} font-mono text-[13px]`} value={repoUrl} onChange={(e) => setRepoUrl(e.target.value)} placeholder="https://…/manifest.json" aria-label="Repository manifest URL" spellCheck={false} />
+          <input className={`${input} font-mono text-[13px]`} value={repoUrl} onChange={(e) => setRepoUrl(e.target.value)} placeholder="Nuvio repo or Stremio addon …/manifest.json" aria-label="Nuvio repository or Stremio addon manifest URL" spellCheck={false} />
           <button type="submit" disabled={!repoUrl.trim() || addRepo.isPending} className="flex h-10 shrink-0 items-center gap-1.5 rounded-[10px] bg-ink px-4 font-semibold text-canvas hover:bg-white disabled:opacity-40">
             {addRepo.isPending ? <LoaderCircle size={15} className="animate-spin" /> : <Plus size={15} />} Add
           </button>
@@ -359,6 +377,7 @@ function Providers() {
                     <span className="shrink-0 font-mono text-[11px] text-muted">v{p.version}</span>
                   </span>
                   <span className="flex flex-wrap gap-1">
+                    {p.kind === 'stremio' && <Chip variant="outline">Stremio</Chip>}
                     {p.supportedTypes.map((t) => (
                       <Chip key={t} variant="muted">{t === 'tv' ? 'series' : t}</Chip>
                     ))}
@@ -383,3 +402,4 @@ function Providers() {
     </Section>
   );
 }
+

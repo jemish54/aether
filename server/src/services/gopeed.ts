@@ -23,6 +23,8 @@ export interface CreateTaskInput {
   /** File name; omitted for torrents, which keep their own names. */
   name?: string;
   path: string;
+  /** Torrent file indexes to download; omitted: all of them. */
+  selectFiles?: number[];
 }
 
 interface Envelope<T> {
@@ -70,6 +72,7 @@ export class GopeedClient {
         path: input.path,
         // Gopeed can re-route files into category folders by extension; Silo needs the exact path.
         skipAutoCategorize: true,
+        ...(input.selectFiles?.length ? { selectFiles: input.selectFiles } : {}),
       },
     });
   }

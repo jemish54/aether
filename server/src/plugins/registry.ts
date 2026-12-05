@@ -4,10 +4,10 @@ import { join } from 'node:path';
 import type vm from 'node:vm';
 import Value from 'typebox/value';
 import { Type, type Static } from 'typebox';
-import type { MediaType, PluginsState, ProviderInfo, RefreshResult, RepoInfo } from '@aether/shared';
+import type { MediaType, PluginsState, ProviderInfo, RefreshResult, RepoInfo, SourceKind } from '@aether/shared';
 import type { ConfigStore } from '../config/store.js';
-import { safeUrl } from '../lib/http.js';
 import { compileProvider } from './sandbox.js';
+import { isStremioManifest, parseStremioManifest, redactAddonUrl, type StremioAddon } from './stremio.js';
 
 /** Manifest format shared with the Nuvio app (PluginManifestParser.kt). */
 const ScraperEntrySchema = Type.Object({
@@ -32,6 +32,10 @@ const ManifestSchema = Type.Object({
 
 interface RepoRecord {
   url: string;
+  /** Absent in indexes written before Stremio support: those are Nuvio repos. */
+  kind?: SourceKind;
+  /** A Stremio addon's manifest, read once per sync. */
+  addon?: StremioAddon;
   name: string;
   version: string;
   fetchedAt: string | null;
@@ -47,13 +51,27 @@ interface IndexFile {
   repos: Record<string, RepoRecord>;
 }
 
-export interface RunnableProvider {
+interface RunnableBase {
   key: string;
   id: string;
   name: string;
+}
+
+/** A Nuvio scraper: a compiled script run in the sandbox. */
+export interface NuvioRunnable extends RunnableBase {
+  kind: 'nuvio';
   settings: Record<string, unknown>;
   script: vm.Script;
 }
+
+/** A Stremio addon: streams fetched from its HTTP API. */
+export interface StremioRunnable extends RunnableBase {
+  kind: 'stremio';
+  manifestUrl: string;
+  addon: StremioAddon;
+}
+
+export type RunnableProvider = NuvioRunnable | StremioRunnable;
 
 const MAX_SCRIPT_BYTES = 2 * 1024 * 1024;
 const FETCH_TIMEOUT = 15_000;
@@ -71,11 +89,12 @@ export function scriptUrl(manifestUrl: string, filename: string): string {
 
 async function fetchText(url: string, maxBytes: number): Promise<string> {
   const res = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT), redirect: 'follow' });
-  if (!res.ok) throw new Error(`HTTP ${res.status} for ${safeUrl(url)}`);
+  // Addon URLs can hold API keys in their path: messages show a redacted form.
+  if (!res.ok) throw new Error(`HTTP ${res.status} for ${redactAddonUrl(url)}`);
   const len = Number(res.headers.get('content-length') ?? 0);
-  if (len > maxBytes) throw new Error(`${safeUrl(url)} is larger than ${maxBytes} bytes`);
+  if (len > maxBytes) throw new Error(`${redactAddonUrl(url)} is larger than ${maxBytes} bytes`);
   const text = await res.text();
-  if (text.length > maxBytes) throw new Error(`${safeUrl(url)} is larger than ${maxBytes} bytes`);
+  if (text.length > maxBytes) throw new Error(`${redactAddonUrl(url)} is larger than ${maxBytes} bytes`);
   return text;
 }
 
@@ -130,7 +149,7 @@ export class PluginRegistry {
     return join(this.dir, repoHash(repoUrl), `${id}.js`);
   }
 
-  private isEnabled(repoUrl: string, s: ScraperEntry): boolean {
+  private isEnabled(repoUrl: string, s: { id: string; enabled?: boolean }): boolean {
     return this.config.providers[providerKey(repoUrl, s.id)]?.enabled ?? s.enabled ?? true;
   }
 
@@ -143,19 +162,23 @@ export class PluginRegistry {
       const r = this.index.repos[url];
       return {
         url,
+        kind: r?.fetchedAt ? (r.kind ?? 'nuvio') : null,
         name: r?.name ?? '',
         version: r?.version ?? '',
-        providerCount: r?.scrapers.length ?? 0,
+        providerCount: r?.addon ? 1 : (r?.scrapers.length ?? 0),
         fetchedAt: r?.fetchedAt ?? null,
         ...(r?.error ? { error: r.error } : {}),
       };
     });
-    const providers: ProviderInfo[] = this.activeRepos().flatMap((r) =>
-      r.scrapers.map((s) => {
+    const providers: ProviderInfo[] = this.activeRepos().flatMap((r): ProviderInfo[] =>
+      r.addon
+        ? [this.addonInfo(r, r.addon)]
+        : r.scrapers.map((s) => {
         const key = providerKey(r.url, s.id);
         const error = r.scriptErrors[s.id];
         return {
           key,
+          kind: 'nuvio' as const,
           id: s.id,
           name: s.name,
           version: s.version ?? '',
@@ -173,6 +196,29 @@ export class PluginRegistry {
       }),
     );
     return { repos, providers, syncing: this.isSyncing };
+  }
+
+  private addonInfo(r: RepoRecord, a: StremioAddon): ProviderInfo {
+    const key = providerKey(r.url, a.id);
+    return {
+      key,
+      kind: 'stremio',
+      id: a.id,
+      name: a.name,
+      version: a.version,
+      description: a.description,
+      logo: a.logo,
+      repoUrl: r.url,
+      supportedTypes: a.types,
+      formats: [],
+      enabled: this.isEnabled(r.url, a),
+      // Stremio addons are configured through their own URL, not in Aether.
+      hasSettings: false,
+      settings: {},
+      // A failed manifest refresh keeps the last good one: the addon's API may still answer.
+      ready: true,
+      ...(r.error ? { error: r.error } : {}),
+    };
   }
 
   counts(): { total: number; enabled: number } {
@@ -198,10 +244,29 @@ export class PluginRegistry {
       const prev = this.index.repos[url];
       try {
         const manifest = JSON.parse(await fetchText(url, 1024 * 1024)) as unknown;
-        if (!Value.Check(ManifestSchema, manifest)) throw new Error('not a Nuvio manifest (needs name, version, scrapers)');
+        if (isStremioManifest(manifest)) {
+          const addon = parseStremioManifest(manifest);
+          this.index.repos[url] = {
+            url,
+            kind: 'stremio',
+            addon,
+            name: addon.name,
+            version: addon.version,
+            fetchedAt: new Date().toISOString(),
+            scrapers: [],
+            scriptVersions: {},
+            scriptErrors: {},
+          };
+          repoResults.push({ url, ok: true, providers: 1 });
+          continue;
+        }
+        if (!Value.Check(ManifestSchema, manifest)) {
+          throw new Error('not a Nuvio repository or a Stremio addon manifest');
+        }
         const scrapers = manifest.scrapers.filter((s): s is ScraperEntry => Value.Check(ScraperEntrySchema, s));
         const record: RepoRecord = {
           url,
+          kind: 'nuvio',
           name: manifest.name,
           version: manifest.version,
           fetchedAt: new Date().toISOString(),
@@ -306,6 +371,13 @@ export class PluginRegistry {
   async runnable(type: MediaType): Promise<RunnableProvider[]> {
     const out: RunnableProvider[] = [];
     for (const r of this.activeRepos()) {
+      if (r.addon) {
+        const a = r.addon;
+        if (this.isEnabled(r.url, a) && a.types.includes(type)) {
+          out.push({ kind: 'stremio', key: providerKey(r.url, a.id), id: a.id, name: a.name, manifestUrl: r.url, addon: a });
+        }
+        continue;
+      }
       for (const s of r.scrapers) {
         if (!this.isEnabled(r.url, s) || r.scriptErrors[s.id] || r.scriptVersions[s.id] === undefined) continue;
         if (s.supportedTypes && !s.supportedTypes.includes(type)) continue;
@@ -320,7 +392,7 @@ export class PluginRegistry {
             continue;
           }
         }
-        out.push({ key, id: s.id, name: s.name, settings: this.config.providers[key]?.settings ?? {}, script });
+        out.push({ kind: 'nuvio', key, id: s.id, name: s.name, settings: this.config.providers[key]?.settings ?? {}, script });
       }
     }
     return out;

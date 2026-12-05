@@ -278,7 +278,7 @@ function Body(props: {
   if (run.status === 'failed') return <Empty title="Search interrupted" detail={run.error} onRetry={props.onRetry} />;
   if (run.status === 'done' && run.providers.length === 0) {
     return (
-      <Empty title="No providers enabled" detail="Add a Nuvio repository or turn providers on in Settings.">
+      <Empty title="No providers enabled" detail="Add a Nuvio repository or a Stremio addon, or turn providers on in Settings.">
         <Link to="/settings" hash="providers" className="mt-1 text-sm font-medium text-accent-soft hover:text-white">
           Open provider settings →
         </Link>
@@ -337,7 +337,14 @@ function StreamRow({ s, best, selected, state, onFocus, onSend }: {
             {s.resolution === 'Unknown' ? '—' : s.resolution}
           </Chip>
           <Chip>{PROTOCOL_LABEL[s.protocol]}</Chip>
-          <Chip variant="muted" className="max-w-36 truncate">{s.provider}</Chip>
+          <Chip
+            variant="muted"
+            className="max-w-44 truncate"
+            title={s.alsoFrom.length ? `Found by ${[s.provider, ...s.alsoFrom].join(', ')}` : undefined}
+          >
+            {s.provider}
+            {s.alsoFrom.length > 0 && <span className="text-dim"> +{s.alsoFrom.length}</span>}
+          </Chip>
           {s.linkKind === 'page' && (
             <Chip variant="amber" title="This link opens a web page, and Aether could not find the file behind it yet. Sending looks again; Best match skips it.">
               Web page

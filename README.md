@@ -20,7 +20,7 @@
 
 ---
 
-Aether puts three tools in one flow: **TMDB** for discovery, **Nuvio provider plugins** for streams, and **Gopeed** for downloads. It names every file the way **Silo** expects, then asks Silo to rescan once the download finishes.
+Aether puts three tools in one flow: **TMDB** for discovery, **Nuvio provider plugins and Stremio addons** for streams, and **Gopeed** for downloads. It names every file the way **Silo** expects, then asks Silo to rescan once the download finishes.
 
 ```
 search → pick an episode → Send best → Gopeed downloads → Silo rescans → "In Silo"
@@ -29,14 +29,15 @@ search → pick an episode → Send best → Gopeed downloads → Silo rescans �
 ## Features
 
 - **Discover and search.** Trending and popular rails, live search (press `/`), and title pages with season tabs. Every poster, episode and hero shows an **In Silo** badge.
-- **Stream inspector.** Nuvio providers run in parallel and results stream in as they arrive, with a 12 s per-provider timeout. You can filter by 4K, 1080p, Direct HTTP, HLS or Torrents and sort by best match, quality or size. The top row is the **Best match**: direct HTTP beats HLS, which beats torrents, then resolution, then size, and CAM always ranks last.
+- **Provider sources.** Add any Nuvio repository or Stremio addon by its manifest URL (a `stremio://` install link works too). Aether reads the manifest to tell which kind it is. Nuvio scrapers run in Aether's sandbox. Stremio addons are asked over their HTTP API by IMDb id (looked up from TMDB), or by TMDB id for addons that only take those. Torrents from addons keep their file index, so a season pack downloads only the episode you picked. Results from every source are deduplicated: the same torrent (by info hash) or the same link from a second provider shows once, credited **+1**. Each provider keeps its 25 best streams per resolution, because torrent addons answer with hundreds. CloudStream extensions are not supported: they are compiled Android (Kotlin) plugins that cannot run in a Node container.
+- **Stream inspector.** All providers run in parallel and results stream in as they arrive, with a 12 s per-provider timeout. You can filter by 4K, 1080p, Direct HTTP, HLS or Torrents and sort by best match, quality or size. The top row is the **Best match**: direct HTTP beats HLS, which beats torrents, then resolution, then size, and CAM always ranks last.
 - **Checked links.** Each row shows the audio languages from the release name. Direct links are checked during the search for their exact size, and links that turn out to be web pages or dead are marked and never picked as Best match.
 - **Web pages resolved to files.** When a provider gives a landing page instead of a file, Aether looks behind it without running scripts. It follows redirects, a file URL carried in the link (`?link=…`, plain or base64), meta refresh and script redirects, and download links in the page. A result is accepted only once a range request proves it is a video file. These rows show **From page**. Pages that need a captcha, a countdown or a real browser stay marked **Web page**, and Aether refuses to send them rather than let Gopeed save the HTML.
 - **One-click send.** Shows the exact Silo path before you send. Request headers such as Referer and User-Agent go to Gopeed with the task. HLS saves as `.mp4`.
 - **Queue a season.** Finds the best stream for every aired episode that isn't already in Silo or sent, and sends them two at a time.
 - **Transfers drawer** (press `t`). Shows progress, speed and ETA, with pause, resume and delete. Status moves through **Downloading → Scanning Silo → In Silo**. Deleting an unfinished or failed download removes the Gopeed task, its partial file and Aether's record. **Clear failed** does that for every failed download at once. Removing a finished task never deletes the file.
 - **Guided setup.** A first-run wizard connects TMDB, Gopeed and Silo, testing each one as you go. No `.env` editing.
-- **Settings in the UI.** Connection tests, masked secrets, the library layout with a live path preview, provider repositories, and per-provider toggles.
+- **Settings in the UI.** Connection tests, masked secrets, the library layout with a live path preview, provider sources (Nuvio repositories and Stremio addons), and per-provider toggles. A configured addon URL can hold API keys (a debrid key in Torrentio's, for one), so its path is shown redacted.
 
 ## Quickstart
 
@@ -62,7 +63,7 @@ Then open Aether at `http://<host>:3000`. A setup wizard walks you through each 
 1. **Discovery.** Paste your own free [TMDB API key](https://www.themoviedb.org/settings/api).
 2. **Downloads.** Gopeed is already filled in (`http://gopeed:9999`). Press **Test and continue**.
 3. **Library.** Enter Silo's address as Aether reaches it, e.g. `http://192.168.1.10:8090`. In Silo, go to **Admin → API keys**, create a key (`sa_…`), and paste it in. The movie and series folders are filled in from `MEDIA_CONTAINER_ROOT`.
-4. **Providers.** The default Nuvio provider repository syncs on its own. You can add more later.
+4. **Providers.** The default Nuvio provider repository syncs on its own. You can add more Nuvio repositories or Stremio addons later in Settings.
 
 Every step can be skipped and finished later in **Settings**, which also has **Run guided setup again**. Then search for something, pick an episode, and press **Send best to Gopeed**.
 
@@ -137,7 +138,7 @@ Nothing is required: everything can be set in the setup wizard or in **Settings*
 | `SERIES_ROOT` | `/mnt/media/series` | Series folder, as Gopeed and Silo see it |
 | `TAG_TMDB_FOLDERS` | `false` | Append `{tmdb-ID}` to title folders |
 | `PROVIDER_TIMEOUT_MS` | `12000` | Per-provider timeout (2000–120000) |
-| `NUVIO_MANIFEST_URLS` | yoruix/nuvio-providers | Comma-separated provider repository manifests |
+| `NUVIO_MANIFEST_URLS` | yoruix/nuvio-providers | Comma-separated provider sources: Nuvio repository or Stremio addon manifests |
 | `PORT` / `HOST` | `3000` / `0.0.0.0` | Listen address |
 | `DATA_DIR` | `/app/data` | Settings, provider scripts, tracked tasks |
 | `LOG_LEVEL` | `info` | `fatal` … `trace`, or `silent` |
@@ -159,7 +160,8 @@ flowchart LR
 ```
 
 - **One process, one port.** Fastify serves the API and the built UI. The server is bundled with esbuild into one file, and the image ships no `node_modules`.
-- **Providers** are Nuvio-compatible JavaScript plugins. Each run gets a fresh `vm` context with `fetch`, `axios`, `cheerio`, `crypto-js` and a `require` shim. String code generation is off, synchronous work is capped at 500 ms, and every run has its own abort signal and timer cleanup.
+- **Stremio addons** run nowhere inside Aether: the server only fetches their stream lists. Links on an addon's own host (often debrid resolve endpoints) are never opened by the link checker, only by an actual download.
+- **Nuvio providers** are JavaScript plugins. Each run gets a fresh `vm` context with `fetch`, `axios`, `cheerio`, `crypto-js` and a `require` shim. String code generation is off, synchronous work is capped at 500 ms, and every run has its own abort signal and timer cleanup.
 - **Only the server talks to upstreams.** Secrets never reach the browser: the settings API returns them masked, and logs redact auth headers.
 - **Bounded memory.** Nothing grows with uptime:
   - TMDB responses are cached for 10 minutes, up to 500 responses or 16 MB of response text, whichever comes first.
@@ -212,7 +214,7 @@ in [SECURITY.md](SECURITY.md). Release notes are in [CHANGELOG.md](CHANGELOG.md)
 
 Aether is a personal media organizer. It does not host, store, index or distribute any media, and it
 ships with no streaming sources of its own. Stream links come from third-party provider repositories
-that you choose to add, and downloads are performed by your own Gopeed instance.
+and addons that you choose to add, and downloads are performed by your own Gopeed instance.
 
 You are responsible for how you use it. Only download content you have the right to access under the
 laws of your country, and respect the terms of the services you connect. The authors do not endorse
@@ -227,7 +229,9 @@ This product uses the TMDB API but is not endorsed or certified by TMDB.
 - [Gopeed](https://github.com/GopeedLab/gopeed) for downloads, and [Silo](https://github.com/silo-server) for the library.
 - The [Nuvio](https://github.com/tapframe/NuvioMobile) provider format. Aether implements the same plugin
   contract independently and contains no Nuvio code.
-- Aether is not affiliated with TMDB, Gopeed, Silo, Nuvio or Jellyfin.
+- The [Stremio addon protocol](https://github.com/Stremio/stremio-addon-sdk/tree/master/docs). Aether is a
+  client of addons' public HTTP API and contains no Stremio code.
+- Aether is not affiliated with TMDB, Gopeed, Silo, Nuvio, Stremio or Jellyfin.
 
 ## License
 

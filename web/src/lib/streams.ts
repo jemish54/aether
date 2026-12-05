@@ -94,6 +94,18 @@ export function runStreams(target: StreamTarget, onUpdate: (run: StreamRun) => v
       ),
     });
   });
+  // The same stream from another provider: credit it instead of listing it twice.
+  es.addEventListener('stream:also', (e) => {
+    const d = JSON.parse((e as MessageEvent).data) as StreamEvents['stream:also'];
+    push({
+      ...run,
+      streams: run.streams.map((s) =>
+        s.id === d.id && !s.alsoFrom.includes(d.provider)
+          ? { ...s, alsoFrom: [...s.alsoFrom, d.provider], fileIdx: s.fileIdx ?? d.fileIdx ?? null }
+          : s,
+      ),
+    });
+  });
   es.addEventListener('provider:error', (e) => {
     const d = JSON.parse((e as MessageEvent).data) as StreamEvents['provider:error'];
     push({ ...run, providers: settle({ key: d.key, state: 'error', ms: d.ms, error: d.error }) });

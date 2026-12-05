@@ -15,6 +15,7 @@ export function downloadBody(media: DownloadMedia, s: Stream): DownloadBody {
       name: s.name.slice(0, 500),
       linkKind: s.linkKind,
       pageUrl: s.pageUrl,
+      fileIdx: s.fileIdx,
     },
   };
 }

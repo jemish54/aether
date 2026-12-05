@@ -139,7 +139,7 @@ test('LinkChecker swaps a resolved page for its file, with size and languages fr
   const s = (id: string, url: string): Stream => ({
     id, providerKey: 'r:p', provider: 'P', name: 'P', title: id, url, resolution: '1080p', protocol: 'http',
     sizeBytes: null, size: null, seeders: null, headers: {}, codec: null, hdr: null, source: null,
-    languages: [], linkKind: null, pageUrl: null,
+    languages: [], linkKind: null, pageUrl: null, fileIdx: null, alsoFrom: [],
   });
   checker.add([s('hub', `${base}/anchors`), s('dead', `${base}/assets-only`)]);
   await checker.settle(4_000);

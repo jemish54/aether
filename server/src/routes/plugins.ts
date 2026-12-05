@@ -12,7 +12,7 @@ function notFound(key: string) {
 }
 
 export const pluginRoutes: FastifyPluginAsyncTypebox<{ ctx: AppContext }> = async (app, { ctx }) => {
-  const { plugins, config } = ctx;
+  const { plugins, config, tmdb } = ctx;
 
   app.get('/plugins', { schema: { response: { 200: PluginsStateSchema } } }, async () => plugins.state());
 
@@ -26,7 +26,8 @@ export const pluginRoutes: FastifyPluginAsyncTypebox<{ ctx: AppContext }> = asyn
     '/plugins/repos',
     {
       schema: {
-        body: Type.Object({ url: Type.String({ pattern: '^https?://[^\\s]+$', maxLength: 2048 }) }),
+        // stremio:// is how addon pages hand out install links.
+        body: Type.Object({ url: Type.String({ pattern: '^(https?|stremio)://[^\\s]+$', maxLength: 2048 }) }),
         response: { 200: PluginsStateSchema },
       },
     },
@@ -111,6 +112,7 @@ export const pluginRoutes: FastifyPluginAsyncTypebox<{ ctx: AppContext }> = asyn
         timeoutMs: config.settings.providerTimeoutMs,
         signal: abort.signal,
         emit,
+        imdbId: async () => (await tmdb.detail(q.type, Number(q.tmdbId))).imdbId,
         log: {
           debug: (m) => req.log.debug(m),
           warn: (m) => req.log.warn(m),

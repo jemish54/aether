@@ -1,52 +1,111 @@
-import type { StreamEvents, StreamQuery } from '@aether/shared';
+import type { Stream, StreamEvents, StreamQuery } from '@aether/shared';
 import { LinkChecker } from './link-check.js';
-import { normalizeResults } from './normalize.js';
-import type { PluginRegistry } from './registry.js';
+import { dedupeKey, normalizeResults } from './normalize.js';
+import type { PluginRegistry, RunnableProvider } from './registry.js';
 import { ProviderTimeoutError, errorMessage, runProvider, type ProviderLogger } from './sandbox.js';
+import { addonBase, fetchStremioStreams, stremioId } from './stremio.js';
 
 export type Emit = <K extends keyof StreamEvents>(event: K, data: StreamEvents[K]) => void;
+
+/**
+ * Streams kept per provider and resolution. Torrent addons answer with hundreds of results
+ * (Torrentio: ~500 for a popular film); their own ranking puts the best first, so the top of
+ * each resolution is kept and the list stays usable on a phone.
+ */
+const MAX_PER_RESOLUTION = 25;
 
 /** How long checks of direct links may run on after the last provider answers. */
 const CHECK_GRACE_MS = 6_000;
 
+export interface RunOptions {
+  timeoutMs: number;
+  signal: AbortSignal;
+  log: ProviderLogger;
+  emit: Emit;
+  /** The title's IMDb id, looked up only when a Stremio addon needs it. */
+  imdbId?: () => Promise<string | null>;
+}
+
+const hostOf = (url: string): string | null => {
+  try {
+    return new URL(url).host;
+  } catch {
+    return null;
+  }
+};
+
 /**
- * Runs every enabled provider for the query at once, as the Nuvio app does, and emits
- * each outcome as it lands. Streams already seen from a faster provider are not repeated.
+ * Runs every enabled provider for the query at once, whatever its source (Nuvio scrapers in the
+ * sandbox, Stremio addons over HTTP), and emits each outcome as it lands.
+ *
+ * Streams are deduplicated across sources: the same torrent or the same link from a later
+ * provider is credited to the stream already shown (`stream:also`) instead of repeated.
  * Direct links are checked meanwhile for their exact size and whether they are really files.
  */
-export async function runStreams(
-  registry: PluginRegistry,
-  query: StreamQuery,
-  opts: { timeoutMs: number; signal: AbortSignal; log: ProviderLogger; emit: Emit },
-): Promise<StreamEvents['done']> {
+export async function runStreams(registry: PluginRegistry, query: StreamQuery, opts: RunOptions): Promise<StreamEvents['done']> {
   const started = performance.now();
   const providers = await registry.runnable(query.type);
   opts.emit('start', { providers: providers.map((p) => ({ key: p.key, name: p.name })), timeoutMs: opts.timeoutMs });
 
   const checker = new LinkChecker({ signal: opts.signal, emit: (d) => opts.emit('stream:check', d) });
-  const seen = new Set<string>();
+  const shown = new Map<string, Stream>();
+  let imdb: Promise<string | null> | undefined;
+  const imdbId = () => (imdb ??= (opts.imdbId?.() ?? Promise.resolve(null)).catch(() => null));
   let total = 0;
   let answered = 0;
   let failed = 0;
   let timedOut = 0;
+
+  const fetchOne = async (p: RunnableProvider): Promise<Stream[]> => {
+    if (p.kind === 'nuvio') {
+      const raw = await runProvider(
+        p.script,
+        { tmdbId: query.tmdbId, mediaType: query.type, season: query.season, episode: query.episode },
+        { providerId: p.id, settings: p.settings, timeoutMs: opts.timeoutMs, signal: opts.signal, log: opts.log },
+      );
+      return normalizeResults(raw, p.key, p.name);
+    }
+    const id = stremioId(p.addon, query, await imdbId());
+    if (!id) throw new Error('needs an IMDb id, and TMDB has none for this title');
+    let list: unknown[];
+    try {
+      list = await fetchStremioStreams(p.manifestUrl, query.type, id, AbortSignal.any([opts.signal, AbortSignal.timeout(opts.timeoutMs)]));
+    } catch (err) {
+      if ((err as { name?: string }).name === 'TimeoutError') throw new ProviderTimeoutError(opts.timeoutMs);
+      throw err;
+    }
+    return normalizeResults(list, p.key, p.name);
+  };
 
   await Promise.all(
     providers.map(async (p) => {
       const t0 = performance.now();
       const ms = () => Math.round(performance.now() - t0);
       try {
-        const raw = await runProvider(
-          p.script,
-          { tmdbId: query.tmdbId, mediaType: query.type, season: query.season, episode: query.episode },
-          { providerId: p.id, settings: p.settings, timeoutMs: opts.timeoutMs, signal: opts.signal, log: opts.log },
-        );
+        const found = limitPerResolution(await fetchOne(p));
         if (opts.signal.aborted) return;
-        const streams = normalizeResults(raw, p.key, p.name).filter((s) => !seen.has(s.url));
-        for (const s of streams) seen.add(s.url);
+        const streams: Stream[] = [];
+        for (const s of found) {
+          const key = dedupeKey(s);
+          const first = shown.get(key);
+          if (!first) {
+            shown.set(key, s);
+            streams.push(s);
+          } else if (first.provider !== p.name && !first.alsoFrom.includes(p.name)) {
+            first.alsoFrom.push(p.name);
+            // A season pack from one source, the episode's file index from another: keep both.
+            const fileIdx = first.fileIdx === null && s.fileIdx !== null ? s.fileIdx : undefined;
+            if (fileIdx !== undefined) first.fileIdx = fileIdx;
+            opts.emit('stream:also', { id: first.id, provider: p.name, ...(fileIdx !== undefined ? { fileIdx } : {}) });
+          }
+        }
         total += streams.length;
         answered++;
         opts.emit('provider:result', { key: p.key, name: p.name, ms: ms(), streams });
-        checker.add(streams);
+        // An addon's own links are often resolve endpoints (a debrid add, say): only a real
+        // download may open them, never a check.
+        const own = p.kind === 'stremio' ? hostOf(addonBase(p.manifestUrl)) : null;
+        checker.add(own ? streams.filter((s) => hostOf(s.url) !== own) : streams);
       } catch (err) {
         if (opts.signal.aborted) return;
         if (err instanceof ProviderTimeoutError) {
@@ -63,4 +122,13 @@ export async function runStreams(
   await checker.settle(CHECK_GRACE_MS);
 
   return { total, durationMs: Math.round(performance.now() - started), answered, failed, timedOut };
+}
+
+function limitPerResolution(streams: Stream[]): Stream[] {
+  const counts = new Map<string, number>();
+  return streams.filter((s) => {
+    const n = counts.get(s.resolution) ?? 0;
+    counts.set(s.resolution, n + 1);
+    return n < MAX_PER_RESOLUTION;
+  });
 }

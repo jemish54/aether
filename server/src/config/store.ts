@@ -55,7 +55,8 @@ const trimSlash = (url: string): string => url.trim().replace(/\/+$/, '');
 
 /** Nuvio rule: a repo URL without a `.json` file gets `/manifest.json` appended. */
 export function normalizeManifestUrl(url: string): string {
-  const u = url.trim();
+  // Stremio install links use stremio://; the addon itself is served over https.
+  const u = url.trim().replace(/^stremio:\/\//i, 'https://');
   if (!u) return u;
   const [base, query] = u.split('?', 2) as [string, string | undefined];
   const fixed = /\.json$/i.test(base) ? base : `${trimSlash(base)}/manifest.json`;

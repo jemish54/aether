@@ -161,6 +161,8 @@ export class TransferService {
       headers: body.stream.protocol === 'torrent' ? undefined : body.stream.headers,
       name: p.keepsOwnName ? undefined : p.filename,
       path: p.directory,
+      // A Stremio torrent names the one file this title is (an episode in a season pack, say).
+      selectFiles: body.stream.protocol === 'torrent' && typeof body.stream.fileIdx === 'number' ? [body.stream.fileIdx] : undefined,
     });
     this.tracked[taskId] = {
       media: body.media,

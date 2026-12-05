@@ -105,6 +105,8 @@ const stream = (id: string, url: string, extra: Partial<Stream> = {}): Stream =>
   languages: [],
   linkKind: null,
   pageUrl: null,
+  fileIdx: null,
+  alsoFrom: [],
   ...extra,
 });
 

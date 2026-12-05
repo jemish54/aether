@@ -21,6 +21,8 @@ export const DownloadStreamSchema = Type.Object({
   headers: Type.Optional(Type.Record(Type.String(), Type.String())),
   title: Type.Optional(Type.String({ maxLength: 2000 })),
   name: Type.Optional(Type.String({ maxLength: 500 })),
+  /** For a torrent: the one file inside it to download. */
+  fileIdx: Type.Optional(Nullable(Type.Integer({ minimum: 0, maximum: 100_000 }))),
   /** What the inspector found at the link, so a send can skip checking a known file again. */
   linkKind: Type.Optional(Nullable(Type.Union([Type.Literal('file'), Type.Literal('playlist'), Type.Literal('page'), Type.Literal('unreachable')]))),
   /** The landing page a file link was resolved from (see Stream.pageUrl). */
