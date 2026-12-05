@@ -4,7 +4,9 @@ import type { Settings } from '@aether/shared';
 import { ConfigStore, defaultsFromEnv } from './config/store.js';
 import type { Env } from './env.js';
 import { PluginRegistry } from './plugins/registry.js';
+import { GopeedClient } from './services/gopeed.js';
 import { SiloService } from './services/silo.js';
+import { TransferService } from './services/transfers.js';
 import { TmdbClient } from './services/tmdb.js';
 import { TMDB_API } from './services/upstreams.js';
 
@@ -19,6 +21,8 @@ export interface AppContext {
   plugins: PluginRegistry;
   tmdb: TmdbClient;
   silo: SiloService;
+  gopeed: GopeedClient;
+  transfers: TransferService;
   events: EventEmitter<AppEvents>;
 }
 
@@ -28,11 +32,13 @@ export async function createContext(env: Env, envVars: Record<string, string | u
   const settings = () => config.settings;
   const tmdb = new TmdbClient(settings, envVars.TMDB_API_BASE?.replace(/\/+$/, '') || TMDB_API);
   const silo = new SiloService(settings);
+  const gopeed = new GopeedClient(settings);
+  const transfers = await TransferService.open(env.dataDir, gopeed, silo, settings);
   const events = new EventEmitter<AppEvents>();
   events.on('settings:changed', () => {
     // A new key or URL makes cached answers wrong; they are cheap to refetch.
     tmdb.clearCache();
     silo.invalidate();
   });
-  return { env, config, plugins, tmdb, silo, events };
+  return { env, config, plugins, tmdb, silo, gopeed, transfers, events };
 }

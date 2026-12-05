@@ -8,6 +8,7 @@ import { Type, type Static } from 'typebox';
 export * from './settings.js';
 export * from './plugins.js';
 export * from './catalog.js';
+export * from './downloads.js';
 
 export const ApiErrorSchema = Type.Object({
   error: Type.Object({

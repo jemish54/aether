@@ -6,6 +6,7 @@ import type { ApiError } from '@aether/shared';
 import type { AppContext } from './context.js';
 import { HttpError, UpstreamError } from './lib/http.js';
 import { catalogRoutes } from './routes/catalog.js';
+import { downloadRoutes } from './routes/downloads.js';
 import { healthRoutes } from './routes/health.js';
 import { pluginRoutes } from './routes/plugins.js';
 import { settingsRoutes } from './routes/settings.js';
@@ -57,6 +58,11 @@ export async function buildApp(ctx: AppContext, opts: { logger?: boolean } = {})
   await app.register(settingsRoutes, { prefix: '/api', ctx });
   await app.register(pluginRoutes, { prefix: '/api', ctx });
   await app.register(catalogRoutes, { prefix: '/api', ctx });
+  await app.register(downloadRoutes, { prefix: '/api', ctx });
+
+  ctx.transfers.log = app.log;
+  app.addHook('onReady', async () => ctx.transfers.start());
+  app.addHook('onClose', async () => ctx.transfers.stop());
 
   if (env.webDir) {
     await app.register(fastifyStatic, {
