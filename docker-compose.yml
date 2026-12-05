@@ -1,0 +1,70 @@
+# Aether + Gopeed + Silo on one host.
+#   cp .env.example .env   # fill in the secrets
+#   docker compose up -d   # Aether on http://<host>:3000
+#
+# Gopeed writes into the media tree and Silo reads the same tree at the same path
+# (/media), so the paths Aether builds are valid in both containers.
+
+name: aether
+
+services:
+  aether:
+    image: ghcr.io/jemish54/aether:latest
+    container_name: aether
+    restart: unless-stopped
+    ports:
+      - "${AETHER_PORT:-3000}:3000"
+    environment:
+      # Only seeds the first start; afterwards Settings in the UI is the source of truth.
+      TMDB_API_KEY: ${TMDB_API_KEY:-}
+      GOPEED_URL: http://gopeed:9999
+      GOPEED_TOKEN: ${GOPEED_API_TOKEN:?set GOPEED_API_TOKEN in .env}
+      SILO_URL: http://silo:8080
+      SILO_JELLYFIN_URL: http://silo:8096
+      SILO_API_KEY: ${SILO_API_KEY:-}
+      MOVIES_ROOT: /media/movies
+      SERIES_ROOT: /media/series
+      TAG_TMDB_FOLDERS: ${TAG_TMDB_FOLDERS:-false}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      # Named volume: created with the image's non-root owner, so no chown is needed.
+      - aether-data:/app/data
+    depends_on:
+      - gopeed
+      - silo
+    deploy:
+      resources:
+        limits:
+          memory: 384m
+
+  gopeed:
+    image: liwei2633/gopeed:latest
+    container_name: gopeed
+    restart: unless-stopped
+    ports:
+      - "${GOPEED_PORT:-9999}:9999"
+    environment:
+      GOPEED_USERNAME: ${GOPEED_USERNAME:-admin}
+      GOPEED_PASSWORD: ${GOPEED_PASSWORD:?set GOPEED_PASSWORD in .env}
+      GOPEED_APITOKEN: ${GOPEED_API_TOKEN:?set GOPEED_API_TOKEN in .env}
+    volumes:
+      - ${MEDIA_DIR:-/mnt/hdd/media}:/media
+      - ./gopeed:/app/storage
+
+  silo:
+    image: ghcr.io/silo-server/silo-server:latest
+    container_name: silo
+    restart: unless-stopped
+    ports:
+      - "${SILO_PORT:-8090}:8080"   # native API and web UI
+      - "8096:8096"                 # Jellyfin-compatible API (clients and Aether's badges)
+    environment:
+      SECRET_KEY: ${SILO_SECRET_KEY:?set SILO_SECRET_KEY in .env}
+      MEDIA_ROOT: ${MEDIA_DIR:-/mnt/hdd/media}
+      MEDIA_CONTAINER_ROOT: /media
+    volumes:
+      - ${MEDIA_DIR:-/mnt/hdd/media}:/media:ro
+      - ./silo:/config
+
+volumes:
+  aether-data:

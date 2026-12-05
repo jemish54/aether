@@ -1,0 +1,152 @@
+<p align="center">
+  <img src="web/public/favicon.svg" width="64" height="64" alt="">
+</p>
+
+<h1 align="center">Aether</h1>
+
+<p align="center">
+  Find a movie or episode, pick a stream, and it lands in your <a href="https://github.com/silo-server">Silo</a> library.<br>
+  Self-hosted, single container, ~50 MB of memory at idle.
+</p>
+
+---
+
+Aether puts three tools in one flow: **TMDB** for discovery, **Nuvio provider plugins** for streams, and **Gopeed** for downloads. It names every file the way **Silo** expects, then asks Silo to rescan once the download finishes.
+
+```
+search → pick an episode → Send best → Gopeed downloads → Silo rescans → "In Silo"
+```
+
+## Features
+
+- **Discover and search.** Trending and popular rails, live search (press `/`), and title pages with season tabs. Every poster, episode and hero shows an **In Silo** badge.
+- **Stream inspector.** Nuvio providers run in parallel and results stream in as they arrive, with a 12 s per-provider timeout. You can filter by 4K, 1080p, Direct HTTP, HLS or Torrents and sort by best match, quality or size. The top row is the **Best match**: direct HTTP beats HLS, which beats torrents, then resolution, then size, and CAM always ranks last.
+- **One-click send.** Shows the exact Silo path before you send. Request headers such as Referer and User-Agent go to Gopeed with the task. HLS saves as `.mp4`.
+- **Queue a season.** Finds the best stream for every aired episode that isn't already in Silo or sent, and sends them two at a time.
+- **Transfers drawer** (press `t`). Shows progress, speed and ETA, with pause, resume and remove. Status moves through **Downloading → Scanning Silo → In Silo**. Removing a finished task never deletes the file.
+- **Settings in the UI.** Connection tests, masked secrets, the library layout with a live path preview, provider repositories, and per-provider toggles.
+
+## Quickstart
+
+Requirements: Docker with Compose, and a media folder that both Gopeed and Silo can reach (default `/mnt/hdd/media`).
+
+```sh
+mkdir aether && cd aether
+curl -fsSLO https://raw.githubusercontent.com/jemish54/aether/main/docker-compose.yml
+curl -fsSL https://raw.githubusercontent.com/jemish54/aether/main/.env.example -o .env
+
+# Fill in the secrets (keep .env private: chmod 600 .env)
+sed -i "s|^GOPEED_PASSWORD=.*|GOPEED_PASSWORD=$(openssl rand -base64 24)|" .env
+sed -i "s|^GOPEED_API_TOKEN=.*|GOPEED_API_TOKEN=$(openssl rand -hex 24)|" .env
+sed -i "s|^SILO_SECRET_KEY=.*|SILO_SECRET_KEY=$(openssl rand -hex 32)|" .env
+$EDITOR .env        # TMDB_API_KEY and MEDIA_DIR
+
+mkdir -p "$(grep ^MEDIA_DIR .env | cut -d= -f2)"/{movies,series}
+docker compose up -d
+```
+
+Then:
+
+1. Open Silo at `http://<host>:8090`. Add libraries for `/media/movies` and `/media/series`, and create an admin API key (`sa_…`).
+2. Open Aether at `http://<host>:3000` → **Settings**. Paste the Silo key and press **Test** on each connection.
+3. Search for something, pick an episode, and press **Send best to Gopeed**.
+
+Aether syncs the default Nuvio provider repository on first start. You can add more in **Settings → Providers**.
+
+## Library layout
+
+Silo identifies titles from folder names, so Aether writes exactly this layout:
+
+```
+{moviesRoot}/{Title} ({Year})/{Title} ({Year}).{ext}
+{seriesRoot}/{Title} ({Year})/Season {SS}/{Title} - S{SS}E{EE}.{ext}
+```
+
+- These characters are removed from names: `/ \ : * ? " < > |`, plus control characters and trailing dots.
+- `.ext` is `.mp4` for HLS. Otherwise it comes from the URL or title, defaulting to `.mkv`. Torrents keep their own file names inside the title folder.
+- With **Tag folders with the TMDB id** on, title folders get ` {tmdb-603}` so Silo matches the exact title.
+- When a download finishes, Aether asks Silo to scan the title folder. If that Silo build can't scan by path, it scans every library instead. Episodes that finish together trigger one scan.
+
+## Configuration
+
+Environment variables seed **Settings** on the first start only. After that, the UI is the source of truth, stored in `/app/data/config.json` (mode 600).
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `TMDB_API_KEY` | — | TMDB v3 API key or v4 read access token |
+| `GOPEED_URL` | — | Gopeed base URL, e.g. `http://gopeed:9999` |
+| `GOPEED_TOKEN` | — | Gopeed API token (`GOPEED_APITOKEN` on the Gopeed side) |
+| `SILO_URL` | — | Silo native API, e.g. `http://silo:8080` (scans) |
+| `SILO_JELLYFIN_URL` | Silo host on `:8096` | Silo's Jellyfin-compatible API ("In Silo" lookups) |
+| `SILO_API_KEY` | — | Silo admin API key (`sa_…`) |
+| `MOVIES_ROOT` | `/media/movies` | Movie folder, as Gopeed and Silo see it |
+| `SERIES_ROOT` | `/media/series` | Series folder, as Gopeed and Silo see it |
+| `TAG_TMDB_FOLDERS` | `false` | Append `{tmdb-ID}` to title folders |
+| `PROVIDER_TIMEOUT_MS` | `12000` | Per-provider timeout (2000–120000) |
+| `NUVIO_MANIFEST_URLS` | yoruix/nuvio-providers | Comma-separated provider repository manifests |
+| `PORT` / `HOST` | `3000` / `0.0.0.0` | Listen address |
+| `DATA_DIR` | `/app/data` | Settings, provider scripts, tracked tasks |
+| `LOG_LEVEL` | `info` | `fatal` … `trace`, or `silent` |
+
+The compose file adds `MEDIA_DIR`, `GOPEED_USERNAME`, `GOPEED_PASSWORD`, `GOPEED_API_TOKEN`, `SILO_SECRET_KEY` and port overrides. See [`.env.example`](.env.example).
+
+## Architecture
+
+```mermaid
+flowchart LR
+  UI[React UI<br/>TanStack Router + Query] -->|JSON / SSE| API[Fastify server]
+  API --> TMDB[(TMDB)]
+  API --> VM[Provider sandbox<br/>node:vm, 12 s timeout]
+  VM --> Sites[(Stream sites)]
+  API -->|create, poll, control| Gopeed
+  API -->|lookups :8096 / scans :8080| Silo
+  Gopeed -->|writes| Media[(/media)]
+  Silo -->|reads| Media
+```
+
+- **One process, one port.** Fastify serves the API and the built UI. The server is bundled with esbuild into one file, and the image ships no `node_modules`.
+- **Providers** are Nuvio-compatible JavaScript plugins. Each run gets a fresh `vm` context with `fetch`, `axios`, `cheerio`, `crypto-js` and a `require` shim. String code generation is off, synchronous work is capped at 500 ms, and every run has its own abort signal and timer cleanup.
+- **Only the server talks to upstreams.** Secrets never reach the browser: the settings API returns them masked, and logs redact auth headers.
+- **Bounded memory.**
+  - A 500-entry TMDB cache.
+  - A cached Silo index of TMDB ids.
+  - Compiled provider scripts reused across runs.
+  - Gopeed polled only while an Aether task is unfinished.
+
+Measured on the published image: **54 MiB** at idle with 29 providers synced, and a **103 MiB** peak while all 29 run for one title.
+
+The design and phase plan is in [`docs/PLAN.md`](docs/PLAN.md).
+
+## Keyboard
+
+| Key | Action |
+| --- | --- |
+| `/` | Search |
+| `j` / `k` | Next / previous episode, or stream when the inspector has focus |
+| `Enter` | Send the selected stream |
+| `Shift` + `Enter` | Send best |
+| `t` | Toggle Transfers |
+| `Esc` | Close the drawer or clear the search |
+
+## Development
+
+```sh
+nvm use               # Node 22
+npm ci
+npm run dev:server    # API on :3000 (tsx watch)
+npm run dev:web       # UI on :5173, proxies /api
+npm run typecheck && npm test && npm run build
+scripts/smoke.sh http://127.0.0.1:3000
+```
+
+The workspaces are `shared` (TypeBox schemas and types shared by both sides), `server` (Fastify) and `web` (React 19, Vite, Tailwind 4).
+
+## Security notes
+
+- Aether has no login of its own. Keep it on a trusted network, or put it behind a reverse proxy with authentication.
+- Provider plugins run third-party code in a `node:vm` sandbox. That limits what a plugin can reach, but it is not a security boundary. Only add repositories you trust.
+- A remove from Aether deletes files only for unfinished downloads. Silo scans are accepted only for paths inside the configured media roots.
+
+## License
+
+[MIT](LICENSE)

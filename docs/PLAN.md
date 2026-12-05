@@ -193,7 +193,7 @@ Only the server calls external services. Secrets never reach the browser; the se
 | Service | Calls | Auth |
 | --- | --- | --- |
 | TMDB v3 | `/trending/{movie,tv}/week`, `/{movie,tv}/popular`, `/search/multi`, `/{movie,tv}/{id}`, `/tv/{id}/season/{n}` | `api_key` query param |
-| Gopeed | `POST /api/v1/tasks`, `GET /api/v1/tasks?id=…&status=…`, `PUT /api/v1/tasks/{id}/pause`, `PUT /api/v1/tasks/{id}/continue`, `DELETE /api/v1/tasks/{id}?force=true` | `X-Api-Token` (needs `GOPEED_USERNAME`/`GOPEED_PASSWORD` set on Gopeed) |
+| Gopeed | `POST /api/v1/tasks`, `GET /api/v1/tasks?id=…&status=…`, `PUT /api/v1/tasks/{id}/pause`, `PUT /api/v1/tasks/{id}/continue`, `DELETE /api/v1/tasks/{id}?force=…` (`true` only for unfinished tasks: a finished file is never deleted) | `X-Api-Token` (needs `GOPEED_USERNAME`/`GOPEED_PASSWORD` set on Gopeed) |
 | Silo native API (`:8080`) | `POST /api/v2/scan` with `{ path }` | `Authorization: Bearer sa_…` (admin API key) |
 | Silo Jellyfin API (`:8096`) | `GET /Items?Recursive=true&IncludeItemTypes=Movie,Series&Fields=ProviderIds` (1,000-row pages); episodes via `GET /Items?ParentId=<seriesId>&IncludeItemTypes=Episode&Recursive=true` | `X-Emby-Token: sa_…` |
 
@@ -274,12 +274,12 @@ The core flow takes three actions: **search → pick → send**.
 
 | Area | Budget | How |
 | --- | --- | --- |
-| Runtime image | Base image + < 10 MB app (P1 measured: +5.6 MB) | Bundled, minified server; static UI; no `node_modules` |
-| Idle server memory | < 80 MB RSS (P1 measured: 22 MB anonymous RSS in the container) | Lazy provider compile, bounded caches, source maps off by default (they cost ~64 MB) |
-| Provider run | Script compiled once; context freed after each run | Cached `vm.Script`, fresh context per request |
+| Runtime image | Base image + < 10 MB app (P8 measured: 177 MB image, app ≈ 6 MB) | Bundled, minified server; static UI; no `node_modules` |
+| Idle server memory | < 80 MB RSS (P1: 22 MB anonymous RSS; P8: 54 MiB cgroup memory after syncing 29 providers) | Lazy provider compile, bounded caches, source maps off by default (they cost ~64 MB) |
+| Provider run | Script compiled once; context freed after each run (P8: 29 live providers peak at 103 MiB, back to 41 MiB after) | Cached `vm.Script`, fresh context per request |
 | TMDB cache | ≤ 500 entries, 10 min TTL | Small in-house LRU (no dependency) |
 | Silo index | One `Set` of TMDB ids + episode map, 5 min TTL | Refreshed on demand and after each scan |
-| UI bundle | < 150 KB gzipped initial JS | Route-level code splitting; settings and drawer lazy |
+| UI bundle | < 150 KB gzipped initial JS (P7: 128 KB) | Route-level code splitting; settings and drawer lazy |
 | Images | TMDB `w342` posters, `w1280` backdrops, `loading="lazy"` | Sized `srcset`, no full-size originals |
 | Polling | Drawer: 2 s while open; watcher: 10 s | Nothing polls when idle except the watcher |
 
@@ -299,11 +299,13 @@ All routes live under `/api`, return JSON (except SSE), and report failures as `
 | GET | `/api/tmdb/:type/:id` | Details and seasons |
 | GET | `/api/tmdb/tv/:id/season/:n` | Episodes |
 | POST | `/api/silo/lookup` | `{ items: [{ tmdbId, type }] }` → library flags |
-| POST | `/api/silo/scan` | Manual library refresh |
+| GET | `/api/silo/series/:tmdbId` | Episodes present in Silo, by season |
+| POST | `/api/silo/scan` | `{ path? }` inside a media root; falls back to scanning every library |
 | GET | `/api/plugins` | Repos, providers, state, last sync |
 | POST / DELETE | `/api/plugins/repos` | Add / remove a manifest URL |
 | POST | `/api/plugins/refresh` | Sync manifests and scripts |
 | PATCH | `/api/plugins/:key` | `{ enabled }` |
+| PUT | `/api/plugins/:key/settings` | Provider settings (`SCRAPER_SETTINGS`) |
 | GET | `/api/streams` | SSE provider run |
 | POST | `/api/downloads/preview` | Path and filename only |
 | POST | `/api/downloads` | Create the Gopeed task |
