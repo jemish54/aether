@@ -1,11 +1,14 @@
 # syntax=docker/dockerfile:1.7
 # Aether — single-container media discovery and stream routing engine.
 # Three stages: install deps → typecheck + bundle → minimal runtime with no node_modules.
+# The output is plain JavaScript and static files, the same on every architecture, so the
+# first two stages run once on the build machine's own platform. The runtime stage has no
+# RUN steps, so a multi-arch build never needs CPU emulation.
 
 ARG NODE_VERSION=22
 
 # ---- 1. deps: install the workspace once, cached by lockfile ----
-FROM node:${NODE_VERSION}-alpine AS deps
+FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-alpine AS deps
 WORKDIR /src
 COPY package.json package-lock.json ./
 COPY shared/package.json shared/
@@ -17,7 +20,7 @@ RUN --mount=type=cache,target=/root/.npm \
 # ---- 2. build: typecheck, bundle the server, build the UI ----
 FROM deps AS build
 COPY . .
-RUN npm run typecheck && npm run build
+RUN npm run typecheck && npm run build && mkdir -p /out/data
 
 # ---- 3. runtime: bundled server + static UI only ----
 FROM node:${NODE_VERSION}-alpine AS runtime
@@ -35,7 +38,8 @@ ENV NODE_ENV=production \
 WORKDIR /app
 COPY --from=build --chown=node:node /src/server/dist/ ./server/
 COPY --from=build --chown=node:node /src/web/dist/ ./web/
-RUN mkdir -p /app/data && chown node:node /app/data
+# An empty, node-owned data folder, without a RUN step.
+COPY --from=build --chown=node:node /out/data/ ./data/
 
 USER node
 VOLUME ["/app/data"]
