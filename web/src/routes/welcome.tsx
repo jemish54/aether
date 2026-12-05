@@ -155,7 +155,7 @@ function Intro({ onStart }: { onStart: () => void }) {
           go, and you can change anything later in Settings.
         </p>
       </div>
-      <ul className="grid gap-3 sm:grid-cols-3">
+      <ul className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         {parts.map(({ icon: Icon, title, body }) => (
           <li key={title} className="flex flex-col gap-2 rounded-2xl bg-surface/80 p-4 backdrop-blur hairline">
             <Icon size={18} className="text-accent-soft" aria-hidden="true" />
@@ -404,7 +404,7 @@ function SiloStep({ saved, onBack, onDone }: StepProps) {
       )}
 
       <div className="flex flex-col gap-4 border-t border-hairline pt-5">
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Movies folder" value={draft.moviesRoot} onChange={(v) => set('moviesRoot', v)} placeholder="/mnt/media/movies" />
           <Field label="Series folder" value={draft.seriesRoot} onChange={(v) => set('seriesRoot', v)} placeholder="/mnt/media/series" />
         </div>
@@ -419,7 +419,7 @@ function SiloStep({ saved, onBack, onDone }: StepProps) {
           </span>
           <Switch label="Tag folders with the TMDB id" checked={draft.tagTmdbFolders} onChange={(v) => set('tagTmdbFolders', v)} />
         </label>
-        <code className="truncate rounded-[10px] bg-sunken px-3 py-2 font-mono text-xs text-silver hairline" title="Example episode path">
+        <code className="rounded-[10px] bg-sunken px-3 py-2 font-mono text-xs text-silver hairline [overflow-wrap:anywhere]" title="Example episode path">
           {draft.seriesRoot.replace(/\/+$/, '')}/Severance (2022){tag}/Season 01/
           <span className="text-ink">Severance - S01E01.mkv</span>
         </code>

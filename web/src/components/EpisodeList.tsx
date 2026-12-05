@@ -53,7 +53,10 @@ export function EpisodeList({
             key={ep.number}
             type="button"
             aria-current={active}
-            onClick={() => onSelect(ep.number)}
+            onClick={(e) => {
+              onSelect(ep.number);
+              revealStreams(e.currentTarget);
+            }}
             className={`relative flex min-h-14 w-full items-center gap-3 border-b border-hairline px-4 py-2.5 text-left transition-colors last:border-b-0 hover:bg-[#151823] ${
               active ? 'bg-white/5 before:absolute before:inset-y-2 before:left-0 before:w-0.5 before:rounded-full before:bg-accent' : ''
             }`}
@@ -93,4 +96,18 @@ export function EpisodeListSkeleton() {
       ))}
     </div>
   );
+}
+
+/**
+ * On narrow screens the stream panel sits below the whole season, so a tapped episode would
+ * show its streams off-screen. When the panel is below the tapped row (stacked layout), bring
+ * it into view; side by side, nothing moves.
+ */
+function revealStreams(row: HTMLElement) {
+  requestAnimationFrame(() => {
+    const panel = document.querySelector<HTMLElement>('[data-stream-panel]');
+    if (!panel || panel.getBoundingClientRect().top <= row.getBoundingClientRect().bottom) return;
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    panel.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+  });
 }

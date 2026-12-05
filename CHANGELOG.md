@@ -16,6 +16,14 @@ All notable changes to this project are documented here. The format follows
 - First-run setup wizard at `/welcome`: connects TMDB, Gopeed and Silo step by step, tests each
   connection, syncs providers, and can be skipped or run again from Settings.
 
+### Fixed
+
+- Phones: no page scrolls sideways any more. Settings fields and example paths stay inside their
+  cards, and poster labels no longer stretch the home page. Stream rows wrap their badges so
+  provider, size and languages stay visible, filters wrap, paths wrap instead of being cut, and
+  tapping an episode scrolls to its streams. The Transfers button shows a download icon when idle
+  and keeps its name for screen readers.
+
 ### Changed
 
 - **Silo is no longer part of the compose stack.** Aether is an add-on for a Silo server you

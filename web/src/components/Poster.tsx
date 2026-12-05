@@ -50,7 +50,9 @@ export function PosterCard({ title, inSilo, eager }: { title: TitleSummary; inSi
     <Link
       to={to}
       params={{ id: String(title.id) }}
-      className="group flex snap-start flex-col gap-2.5 rounded-xl text-ink"
+      // relative: keeps the sr-only label inside the card. Without it the label anchors to the
+      // page, and a long rail makes the whole page scroll sideways on phones.
+      className="group relative flex snap-start flex-col gap-2.5 rounded-xl text-ink"
       viewTransition
     >
       <div className="relative aspect-[2/3] overflow-hidden rounded-xl hairline transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:border-white/20">

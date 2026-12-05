@@ -87,7 +87,7 @@ function SettingsPage() {
       </Section>
 
       <Section id="library" title="Library layout" hint="Paths as Gopeed and Silo see them inside their containers.">
-        <div className="grid gap-4 rounded-2xl bg-surface p-5 hairline sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 rounded-2xl bg-surface p-5 hairline sm:grid-cols-2">
           <Text label="Movies root" k="moviesRoot" placeholder="/mnt/media/movies" {...field} />
           <Text label="Series root" k="seriesRoot" placeholder="/mnt/media/series" {...field} />
           <label className="flex items-center justify-between gap-4 sm:col-span-2">
@@ -97,7 +97,7 @@ function SettingsPage() {
             </span>
             <Switch label="Tag folders with the TMDB id" checked={value('tagTmdbFolders')} onChange={(v) => set('tagTmdbFolders', v)} />
           </label>
-          <label className="flex flex-col gap-1.5">
+          <label className="flex min-w-0 flex-col gap-1.5">
             <span className="text-[13px] text-dim">Provider timeout (seconds)</span>
             <input
               type="number"
@@ -108,12 +108,12 @@ function SettingsPage() {
               onChange={(e) => set('providerTimeoutMs', Math.min(120, Math.max(2, Number(e.target.value) || 12)) * 1000)}
             />
           </label>
-          <div className="flex flex-col gap-1.5 sm:col-span-2">
+          <div className="flex min-w-0 flex-col gap-1.5 sm:col-span-2">
             <span className="text-[13px] text-dim">Example paths</span>
-            <code className="truncate rounded-[10px] bg-sunken px-3 py-2 font-mono text-xs text-silver hairline">
+            <code className="rounded-[10px] bg-sunken px-3 py-2 font-mono text-xs text-silver hairline [overflow-wrap:anywhere]">
               {examplePath(value('moviesRoot'), 'The Matrix (1999)', 603, value('tagTmdbFolders'), 'The Matrix (1999).mkv')}
             </code>
-            <code className="truncate rounded-[10px] bg-sunken px-3 py-2 font-mono text-xs text-silver hairline">
+            <code className="rounded-[10px] bg-sunken px-3 py-2 font-mono text-xs text-silver hairline [overflow-wrap:anywhere]">
               {examplePath(value('seriesRoot'), 'Severance (2022)', 95396, value('tagTmdbFolders'), 'Season 01/Severance - S01E01.mkv')}
             </code>
           </div>
@@ -151,7 +151,7 @@ function examplePath(root: string, folder: string, id: number, tag: boolean, res
 
 function Section({ id, title, hint, children, action }: { id: string; title: string; hint?: string; children: React.ReactNode; action?: React.ReactNode }) {
   return (
-    <section id={id} className="flex scroll-mt-24 flex-col gap-4" aria-labelledby={`${id}-title`}>
+    <section id={id} className="flex scroll-mt-36 flex-col gap-4 sm:scroll-mt-24" aria-labelledby={`${id}-title`}>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="flex flex-col gap-1">
           <h2 id={`${id}-title`} className="text-lg font-semibold tracking-tight">{title}</h2>
@@ -174,7 +174,7 @@ type FieldProps<K extends keyof Settings> = {
 
 function Text({ label, k, placeholder, value, set }: FieldProps<'gopeedUrl' | 'siloUrl' | 'siloJellyfinUrl' | 'moviesRoot' | 'seriesRoot'>) {
   return (
-    <label className="flex flex-col gap-1.5">
+    <label className="flex min-w-0 flex-col gap-1.5">
       <span className="text-[13px] text-dim">{label}</span>
       <input className={`${input} font-mono text-[13px]`} value={value(k)} placeholder={placeholder} spellCheck={false} autoComplete="off" onChange={(e) => set(k, e.target.value.trim())} />
     </label>
@@ -186,7 +186,7 @@ function Secret({ label, k, value, set }: FieldProps<'tmdbApiKey' | 'gopeedToken
   const v = value(k);
   const masked = v.startsWith(MASK_CHAR);
   return (
-    <label className="flex flex-col gap-1.5">
+    <label className="flex min-w-0 flex-col gap-1.5">
       <span className="flex items-center gap-2 text-[13px] text-dim">
         {label}
         {v && masked && <Chip variant="muted">saved</Chip>}
@@ -232,7 +232,7 @@ function ServiceCard({ service, title, hint, children, beforeTest }: {
           Test
         </button>
       </div>
-      <div className="grid gap-4 sm:grid-cols-2">{children}</div>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">{children}</div>
       {test.data && <ConnectionChecks result={test.data} />}
       {test.error && <p className="text-[13px] text-amber">{errorText(test.error)}</p>}
     </div>

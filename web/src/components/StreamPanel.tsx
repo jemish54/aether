@@ -105,7 +105,7 @@ export function StreamPanel({ media, heading }: { media: DownloadMedia | null; h
       data-stream-panel
       tabIndex={-1}
       onKeyDown={onKeyDown}
-      className="flex min-h-[360px] min-w-0 flex-[999_1_560px] flex-col rounded-2xl bg-surface outline-none hairline"
+      className="flex min-h-[360px] min-w-0 flex-[999_1_560px] scroll-mt-36 flex-col rounded-2xl bg-surface outline-none hairline sm:scroll-mt-24"
     >
       <div className="flex flex-col gap-3.5 border-b border-hairline px-4 pt-[18px] pb-3.5 sm:px-5">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -114,8 +114,13 @@ export function StreamPanel({ media, heading }: { media: DownloadMedia | null; h
         </div>
         {media && <Progress run={run} />}
         {run.streams.length > 0 && (
-          <div className="flex items-center gap-2">
-            <div className="-mx-1 flex min-w-0 flex-1 gap-1.5 overflow-x-auto px-1 py-0.5 [scrollbar-width:none]" role="group" aria-label="Filter streams">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Phones: filters wrap and Sort gets its own line. Wider: one scrollable row. */}
+            <div
+              className="-mx-1 flex min-w-0 basis-full flex-wrap gap-1.5 px-1 py-0.5 sm:basis-0 sm:flex-1 sm:flex-nowrap sm:overflow-x-auto sm:[scrollbar-width:none]"
+              role="group"
+              aria-label="Filter streams"
+            >
               {FILTERS.filter((f) => f.id === 'all' || counts[f.id] > 0).map((f) => (
                 <button
                   key={f.id}
@@ -131,8 +136,8 @@ export function StreamPanel({ media, heading }: { media: DownloadMedia | null; h
                 </button>
               ))}
             </div>
-            <label className="flex shrink-0 items-center gap-1.5 font-mono text-xs text-muted">
-              <span className="hidden sm:inline">Sort</span>
+            <label className="ml-auto flex shrink-0 items-center gap-1.5 font-mono text-xs text-muted">
+              <span>Sort</span>
               <select
                 value={sort}
                 onChange={(e) => setSort(e.target.value as Sort)}
@@ -169,7 +174,7 @@ export function StreamPanel({ media, heading }: { media: DownloadMedia | null; h
         <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-3 rounded-b-2xl border-t border-hairline bg-sunken/95 px-4 py-3.5 backdrop-blur sm:static sm:px-5">
           <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-0.5">
             <span className="text-xs text-muted">{selected && selected !== best ? 'Selected stream saves to' : 'Saves to'}</span>
-            <span className="truncate font-mono text-xs text-silver" title={preview.data?.path}>
+            <span className="font-mono text-xs text-silver [overflow-wrap:anywhere] sm:truncate" title={preview.data?.path}>
               {preview.data ? (
                 <>
                   {preview.data.directory}/<span className="text-ink">{preview.data.filename || '<torrent files>'}</span>
@@ -321,12 +326,12 @@ function StreamRow({ s, best, selected, state, onFocus, onSend }: {
     <li
       data-id={s.id}
       onClick={onFocus}
-      className={`relative flex h-[76px] shrink-0 animate-fade-in cursor-default items-center gap-3 border-b border-hairline px-4 transition-colors last:border-b-0 sm:px-5 ${
+      className={`relative flex min-h-[76px] shrink-0 animate-fade-in cursor-default items-center gap-3 border-b border-hairline px-4 py-3 transition-colors last:border-b-0 sm:h-[76px] sm:px-5 sm:py-0 ${
         selected ? 'bg-white/[0.035] before:absolute before:inset-y-3 before:left-0 before:w-0.5 before:rounded-full before:bg-accent' : 'hover:bg-[#151823]'
       }`}
     >
       <div className="flex min-w-0 flex-1 flex-col gap-2">
-        <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:flex-nowrap sm:overflow-hidden">
           {best && <Chip variant="accent">Best match</Chip>}
           <Chip variant={s.resolution === 'CAM' ? 'amber' : 'outline'} className={s.resolution === '4K' ? '!text-ink' : ''}>
             {s.resolution === 'Unknown' ? '—' : s.resolution}

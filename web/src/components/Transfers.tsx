@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { Check, Pause, Play, Trash2, X } from 'lucide-react';
+import { ArrowDownToLine, Check, Pause, Play, Trash2, X } from 'lucide-react';
 import type { Transfer, TransferAction } from '@aether/shared';
 import { ApiRequestError, send, transfersQuery } from '../lib/api';
 import { bytes, duration, episodeCode } from '../lib/format';
@@ -40,15 +40,19 @@ export function TransfersButton() {
       onClick={() => setTransfersOpen((o) => !o)}
       aria-expanded={open}
       aria-controls="transfers-drawer"
-      className="flex h-9 items-center gap-2 rounded-[10px] bg-surface pr-3 pl-2.5 font-medium hairline hover:border-white/16"
+      className="relative flex h-9 items-center gap-2 rounded-[10px] bg-surface px-2.5 font-medium hairline hover:border-white/16 sm:pr-3"
     >
-      <svg width="18" height="18" viewBox="0 0 36 36" aria-hidden="true" className="-rotate-90">
-        <circle cx="18" cy="18" r="15" fill="none" stroke="rgb(255 255 255 / 0.12)" strokeWidth="4" />
-        {active.length > 0 && (
+      {active.length > 0 ? (
+        // Overall progress of the active downloads.
+        <svg width="18" height="18" viewBox="0 0 36 36" aria-hidden="true" className="-rotate-90">
+          <circle cx="18" cy="18" r="15" fill="none" stroke="rgb(255 255 255 / 0.12)" strokeWidth="4" />
           <circle cx="18" cy="18" r="15" fill="none" stroke="var(--color-accent)" strokeWidth="4" strokeLinecap="round" strokeDasharray={`${C * pct} ${C}`} />
-        )}
-      </svg>
-      <span className="hidden sm:inline">Transfers</span>
+        </svg>
+      ) : (
+        <ArrowDownToLine size={16} aria-hidden="true" className="text-silver" />
+      )}
+      {/* The label stays readable to screen readers when phones hide it. */}
+      <span className="sr-only sm:not-sr-only">Transfers</span>
       {active.length > 0 && (
         <span className="rounded-md bg-silver px-1.5 font-mono text-xs leading-5 text-canvas">{active.length}</span>
       )}
