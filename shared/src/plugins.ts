@@ -58,6 +58,12 @@ export const Resolutions = ['4K', '1080p', '720p', '480p', 'CAM', 'Unknown'] as 
 export type Resolution = (typeof Resolutions)[number];
 export type Protocol = 'http' | 'hls' | 'torrent' | 'dash';
 
+/**
+ * What the server found at a direct link: a downloadable file, an HLS playlist, a web page
+ * (Gopeed would save the HTML), or nothing usable (an error status). null: not checked.
+ */
+export type LinkKind = 'file' | 'playlist' | 'page' | 'unreachable';
+
 /** One normalized stream, whatever shape the provider returned. */
 export interface Stream {
   id: string;
@@ -75,7 +81,9 @@ export interface Stream {
   codec: string | null;
   hdr: string | null;
   source: string | null;
-  language: string | null;
+  /** Audio languages named in the release info, e.g. ["Hindi", "English"], or ["Multi audio"]. */
+  languages: string[];
+  linkKind: LinkKind | null;
 }
 
 export const StreamQuerySchema = Type.Object({
@@ -92,6 +100,8 @@ export interface StreamEvents {
   'provider:result': { key: string; name: string; ms: number; streams: Stream[] };
   'provider:error': { key: string; name: string; ms: number; error: string };
   'provider:timeout': { key: string; name: string; ms: number };
+  /** A direct link was checked: its exact size, and whether it is really a file. */
+  'stream:check': { id: string; linkKind: LinkKind | null; sizeBytes: number | null; size: string | null };
   done: { total: number; durationMs: number; answered: number; failed: number; timedOut: number };
 }
 
@@ -107,10 +117,14 @@ export function compareByQuality(a: Stream, b: Stream): number {
   return RESOLUTION_RANK[b.resolution] - RESOLUTION_RANK[a.resolution] || (b.sizeBytes ?? 0) - (a.sizeBytes ?? 0);
 }
 
-/** "Best match": direct HTTP > HLS > torrent, then quality. CAM only when nothing else exists. */
+/**
+ * "Best match": links found to be web pages or dead go last, then CAM. Otherwise direct HTTP >
+ * HLS > torrent, then quality.
+ */
 export function compareByBest(a: Stream, b: Stream): number {
+  const bad = Number(!isTrusted(a)) - Number(!isTrusted(b));
   const cam = Number(a.resolution === 'CAM') - Number(b.resolution === 'CAM');
-  return cam || PROTOCOL_RANK[b.protocol] - PROTOCOL_RANK[a.protocol] || compareByQuality(a, b);
+  return bad || cam || PROTOCOL_RANK[b.protocol] - PROTOCOL_RANK[a.protocol] || compareByQuality(a, b);
 }
 
 /** Gopeed downloads these protocols; DASH manifests are shown but cannot be sent. */
@@ -118,6 +132,11 @@ export function isSendable(s: Stream): boolean {
   return s.protocol !== 'dash';
 }
 
+/** Links that were checked and are not a downloadable file are never picked automatically. */
+export function isTrusted(s: Stream): boolean {
+  return s.linkKind !== 'page' && s.linkKind !== 'unreachable';
+}
+
 export function pickBest(streams: readonly Stream[]): Stream | null {
-  return [...streams].filter(isSendable).sort(compareByBest)[0] ?? null;
+  return [...streams].filter((s) => isSendable(s) && isTrusted(s)).sort(compareByBest)[0] ?? null;
 }

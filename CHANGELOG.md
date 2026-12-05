@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Stream rows show audio languages, read from each release name (e.g. `[Hindi … + English …]`).
+- Direct links are checked while a search runs, with one 1-byte range request each: streams get
+  their exact size, and links that turn out to be web pages or dead are marked and skipped by
+  Best match and Queue season. Hosts are checked one link at a time and left alone after a 429
+  or 403.
 - First-run setup wizard at `/welcome`: connects TMDB, Gopeed and Silo step by step, tests each
   connection, syncs providers, and can be skipped or run again from Settings.
 

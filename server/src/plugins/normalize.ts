@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { parse as parseTitle } from 'parse-torrent-title';
 import type { Protocol, Resolution, Stream } from '@aether/shared';
+import { parseLanguages } from './languages.js';
 
 const UNITS: Record<string, number> = { KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 };
 const SIZE_RE = /(\d+(?:[.,]\d+)?)\s*(TB|GB|MB|KB)\b/i;
@@ -57,6 +58,14 @@ function cleanHeaders(...sources: unknown[]): Record<string, string> {
   return out;
 }
 
+/** Languages named in the release info, else a provider's own `language` field. */
+function languagesOf(item: Record<string, unknown>, name: string, title: string): string[] {
+  const parsed = parseLanguages(name, title);
+  if (parsed.length) return parsed;
+  const own = str(item.language);
+  return own && own.length <= 24 ? [own.charAt(0).toUpperCase() + own.slice(1)] : [];
+}
+
 /** Turns one raw provider item into a Stream, or null when it has no usable URL. */
 export function normalizeStream(raw: unknown, providerKey: string, provider: string): Stream | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -110,7 +119,8 @@ export function normalizeStream(raw: unknown, providerKey: string, provider: str
     codec: parsed.codec ?? null,
     hdr: parsed.color ?? null,
     source,
-    language: str(item.language),
+    languages: languagesOf(item, name, title),
+    linkKind: null,
   };
 }
 

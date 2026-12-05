@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { MediaType, Stream, StreamEvents } from '@aether/shared';
-import { compareByBest } from '@aether/shared';
+import { pickBest } from '@aether/shared';
 
 export interface StreamTarget {
   type: MediaType;
@@ -74,6 +74,15 @@ export function runStreams(target: StreamTarget, onUpdate: (run: StreamRun) => v
       streams: fresh.length ? [...run.streams, ...fresh] : run.streams,
     });
   });
+  es.addEventListener('stream:check', (e) => {
+    const d = JSON.parse((e as MessageEvent).data) as StreamEvents['stream:check'];
+    push({
+      ...run,
+      streams: run.streams.map((s) =>
+        s.id === d.id ? { ...s, linkKind: d.linkKind ?? s.linkKind, sizeBytes: d.sizeBytes, size: d.size } : s,
+      ),
+    });
+  });
   es.addEventListener('provider:error', (e) => {
     const d = JSON.parse((e as MessageEvent).data) as StreamEvents['provider:error'];
     push({ ...run, providers: settle({ key: d.key, state: 'error', ms: d.ms, error: d.error }) });
@@ -121,7 +130,7 @@ export function useStreams(target: StreamTarget, nonce = 0): StreamRun {
 export function collectBest(target: StreamTarget, signal: AbortSignal): Promise<Stream | null> {
   return new Promise((resolve, reject) => {
     const stop = runStreams(target, (run) => {
-      if (run.status === 'done') resolve([...run.streams].filter((s) => s.protocol !== 'dash').sort(compareByBest)[0] ?? null);
+      if (run.status === 'done') resolve(pickBest(run.streams));
       if (run.status === 'failed') reject(new Error(run.error));
     });
     signal.addEventListener('abort', () => {

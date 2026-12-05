@@ -333,7 +333,23 @@ function StreamRow({ s, best, selected, state, onFocus, onSend }: {
           </Chip>
           <Chip>{PROTOCOL_LABEL[s.protocol]}</Chip>
           <Chip variant="muted" className="max-w-36 truncate">{s.provider}</Chip>
+          {s.linkKind === 'page' && (
+            <Chip variant="amber" title="This link opens a web page, not a file: Gopeed would save the page. Best match skips it.">
+              Web page
+            </Chip>
+          )}
+          {s.linkKind === 'unreachable' && (
+            <Chip variant="amber" title="The file server refused this link. Best match skips it.">
+              Unreachable
+            </Chip>
+          )}
           {s.size && <span className="shrink-0 font-mono text-[11px] text-ink">{s.size}</span>}
+          {s.languages.length > 0 && (
+            <span className="shrink-0 text-[11px] text-dim" title={`Audio: ${s.languages.join(', ')}`}>
+              {s.languages.slice(0, 3).join(' · ')}
+              {s.languages.length > 3 && ` +${s.languages.length - 3}`}
+            </span>
+          )}
           {s.seeders !== null && <span className="shrink-0 font-mono text-[11px] text-muted">{s.seeders} seeds</span>}
           {(s.hdr || s.codec) && <span className="hidden shrink-0 font-mono text-[11px] text-muted md:inline">{[s.hdr, s.codec].filter(Boolean).join(' · ')}</span>}
           {headerCount > 0 && (

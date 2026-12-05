@@ -1,13 +1,18 @@
 import type { StreamEvents, StreamQuery } from '@aether/shared';
+import { LinkChecker } from './link-check.js';
 import { normalizeResults } from './normalize.js';
 import type { PluginRegistry } from './registry.js';
 import { ProviderTimeoutError, errorMessage, runProvider, type ProviderLogger } from './sandbox.js';
 
 export type Emit = <K extends keyof StreamEvents>(event: K, data: StreamEvents[K]) => void;
 
+/** How long checks of direct links may run on after the last provider answers. */
+const CHECK_GRACE_MS = 6_000;
+
 /**
  * Runs every enabled provider for the query at once, as the Nuvio app does, and emits
  * each outcome as it lands. Streams already seen from a faster provider are not repeated.
+ * Direct links are checked meanwhile for their exact size and whether they are really files.
  */
 export async function runStreams(
   registry: PluginRegistry,
@@ -18,6 +23,7 @@ export async function runStreams(
   const providers = await registry.runnable(query.type);
   opts.emit('start', { providers: providers.map((p) => ({ key: p.key, name: p.name })), timeoutMs: opts.timeoutMs });
 
+  const checker = new LinkChecker({ signal: opts.signal, emit: (d) => opts.emit('stream:check', d) });
   const seen = new Set<string>();
   let total = 0;
   let answered = 0;
@@ -40,6 +46,7 @@ export async function runStreams(
         total += streams.length;
         answered++;
         opts.emit('provider:result', { key: p.key, name: p.name, ms: ms(), streams });
+        checker.add(streams);
       } catch (err) {
         if (opts.signal.aborted) return;
         if (err instanceof ProviderTimeoutError) {
@@ -53,6 +60,7 @@ export async function runStreams(
       }
     }),
   );
+  await checker.settle(CHECK_GRACE_MS);
 
   return { total, durationMs: Math.round(performance.now() - started), answered, failed, timedOut };
 }

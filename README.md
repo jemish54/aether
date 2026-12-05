@@ -30,6 +30,7 @@ search → pick an episode → Send best → Gopeed downloads → Silo rescans �
 
 - **Discover and search.** Trending and popular rails, live search (press `/`), and title pages with season tabs. Every poster, episode and hero shows an **In Silo** badge.
 - **Stream inspector.** Nuvio providers run in parallel and results stream in as they arrive, with a 12 s per-provider timeout. You can filter by 4K, 1080p, Direct HTTP, HLS or Torrents and sort by best match, quality or size. The top row is the **Best match**: direct HTTP beats HLS, which beats torrents, then resolution, then size, and CAM always ranks last.
+- **Checked links.** Each row shows the audio languages from the release name. Direct links are checked during the search for their exact size, and links that turn out to be web pages (Gopeed would save the HTML) or dead are marked and never picked as Best match.
 - **One-click send.** Shows the exact Silo path before you send. Request headers such as Referer and User-Agent go to Gopeed with the task. HLS saves as `.mp4`.
 - **Queue a season.** Finds the best stream for every aired episode that isn't already in Silo or sent, and sends them two at a time.
 - **Transfers drawer** (press `t`). Shows progress, speed and ETA, with pause, resume and remove. Status moves through **Downloading → Scanning Silo → In Silo**. Removing a finished task never deletes the file.
