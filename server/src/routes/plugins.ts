@@ -33,10 +33,12 @@ export const pluginRoutes: FastifyPluginAsyncTypebox<{ ctx: AppContext }> = asyn
     },
     async (req) => {
       const url = normalizeManifestUrl(req.body.url);
-      if (!config.settings.manifestUrls.includes(url)) {
-        await config.updateSettings({ manifestUrls: [...config.settings.manifestUrls, url] });
-      }
+      const added = !config.settings.manifestUrls.includes(url);
+      if (added) await config.updateSettings({ manifestUrls: [...config.settings.manifestUrls, url] });
       await plugins.sync({ only: url });
+      // A Nuvio repo can hold dozens of scrapers, often for one language: an added one starts
+      // switched off, to be turned on whole or one by one. A Stremio addon is one provider: on.
+      if (added && plugins.state().repos.find((r) => r.url === url)?.kind === 'nuvio') await plugins.setRepoEnabled(url, false);
       return plugins.state();
     },
   );
@@ -53,6 +55,23 @@ export const pluginRoutes: FastifyPluginAsyncTypebox<{ ctx: AppContext }> = asyn
       const url = normalizeManifestUrl(req.query.url);
       await config.updateSettings({ manifestUrls: config.settings.manifestUrls.filter((u) => u !== url) });
       await plugins.prune();
+      return plugins.state();
+    },
+  );
+
+  app.patch(
+    '/plugins/repos',
+    {
+      schema: {
+        body: Type.Object({ url: Type.String({ minLength: 1, maxLength: 2048 }), enabled: Type.Boolean() }),
+        response: { 200: PluginsStateSchema },
+      },
+    },
+    async (req) => {
+      const url = normalizeManifestUrl(req.body.url);
+      if (!(await plugins.setRepoEnabled(url, req.body.enabled))) {
+        throw Object.assign(new Error('That source has no providers'), { statusCode: 404, code: 'SOURCE_NOT_FOUND' });
+      }
       return plugins.state();
     },
   );
@@ -112,6 +131,7 @@ export const pluginRoutes: FastifyPluginAsyncTypebox<{ ctx: AppContext }> = asyn
         timeoutMs: config.settings.providerTimeoutMs,
         signal: abort.signal,
         emit,
+        concurrency: ctx.providerConcurrency,
         imdbId: async () => (await tmdb.detail(q.type, Number(q.tmdbId))).imdbId,
         log: {
           debug: (m) => req.log.debug(m),

@@ -138,6 +138,7 @@ Nothing is required: everything can be set in the setup wizard or in **Settings*
 | `SERIES_ROOT` | `/mnt/media/series` | Series folder, as Gopeed and Silo see it |
 | `TAG_TMDB_FOLDERS` | `false` | Append `{tmdb-ID}` to title folders |
 | `PROVIDER_TIMEOUT_MS` | `12000` | Per-provider timeout (2000–120000) |
+| `PROVIDER_CONCURRENCY` | `64` | Providers a search runs at once; the rest queue (1–512) |
 | `NUVIO_MANIFEST_URLS` | yoruix/nuvio-providers | Comma-separated provider sources: Nuvio repository or Stremio addon manifests |
 | `PORT` / `HOST` | `3000` / `0.0.0.0` | Listen address |
 | `DATA_DIR` | `/app/data` | Settings, provider scripts, tracked tasks |
@@ -161,15 +162,18 @@ flowchart LR
 
 - **One process, one port.** Fastify serves the API and the built UI. The server is bundled with esbuild into one file, and the image ships no `node_modules`.
 - **Stremio addons** run nowhere inside Aether: the server only fetches their stream lists. Links on an addon's own host (often debrid resolve endpoints) are never opened by the link checker, only by an actual download.
-- **Nuvio providers** are JavaScript plugins. Each run gets a fresh `vm` context with `fetch`, `axios`, `cheerio`, `crypto-js` and a `require` shim. String code generation is off, synchronous work is capped at 500 ms, and every run has its own abort signal and timer cleanup.
+- **Nuvio providers** are JavaScript plugins. Each run gets a fresh `vm` context with `fetch`, `axios`, `cheerio`, `crypto-js` and a `require` shim. String code generation is off, synchronous work is capped at 500 ms, a response a provider reads is cut off past 16 MB, and every run has its own abort signal and timer cleanup.
+- **Many repos.** When repos carry copies of the same scraper (same id), only one copy runs: the newest version, or the first repo on a tie. The others show as **duplicate** in Settings, and turning the running copy off hands over to the next. A search runs up to 64 providers at once (`PROVIDER_CONCURRENCY`) and queues the rest, each timed from its own start. A Nuvio repo you add starts switched off, with one switch to turn the whole repo on.
 - **Only the server talks to upstreams.** Secrets never reach the browser: the settings API returns them masked, and logs redact auth headers.
 - **Bounded memory.** Nothing grows with uptime:
   - TMDB responses are cached for 10 minutes, up to 500 responses or 16 MB of response text, whichever comes first.
   - The "In Silo" index maps TMDB ids to Silo items, about 100 bytes per title. It is rebuilt every 5 minutes and after each scan, and holds up to 50,000 titles (a warning is logged past that).
-  - Provider scripts are compiled once and reused, one per enabled provider. Each run gets a fresh sandbox that is released when it ends.
+  - Provider scripts are compiled once and reused, one per enabled provider. Each run gets a fresh sandbox that is released when it ends, and no response it reads may pass 16 MB.
   - Gopeed is polled only while an Aether task is unfinished.
 
 Measured on the published image: **54 MiB** at idle with 29 providers synced, and a **103 MiB** peak while all 29 run for one title.
+
+Memory during a search depends on the providers you enable, because some are heavy by design. Some Turkish "M3U list" providers download a 7.5 MB catalogue playlist on every search and split it into hundreds of thousands of strings. With all 15 repos of the [NuvioHub plugin library](https://nuvio-plugin-library.vercel.app/) enabled (253 providers), six searches in a row peaked at **~630 MiB** and settled at ~470 MiB, about 21 s per search. A 384 MB limit is too small for that: Node's heap ran out on the second search. The compose file sets **1 GB** as a ceiling. It is not reserved, so a small setup still uses ~70 MB.
 
 The design and phase plan is in [`docs/PLAN.md`](docs/PLAN.md).
 

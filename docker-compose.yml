@@ -36,7 +36,9 @@ services:
     deploy:
       resources:
         limits:
-          memory: 384m
+          # A ceiling, not a reservation: idle is ~70 MB. Large provider setups need room
+          # (all of NuvioHub's repos peaked at ~630 MB); see README, "Bounded memory".
+          memory: 1g
 
   gopeed:
     image: liwei2633/gopeed:latest

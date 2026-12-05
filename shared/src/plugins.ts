@@ -29,6 +29,11 @@ export const ProviderInfoSchema = Type.Object({
   /** Script downloaded and compiled cleanly. */
   ready: Type.Boolean(),
   error: Type.Optional(Type.String()),
+  /**
+   * Set when another repo's copy of this scraper runs instead (same id): the key of that copy.
+   * Skipped copies take no part in searches.
+   */
+  duplicateOf: Type.Optional(Type.String()),
 });
 export type ProviderInfo = Static<typeof ProviderInfoSchema>;
 

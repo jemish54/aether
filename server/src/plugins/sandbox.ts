@@ -25,6 +25,57 @@ export interface ProviderLogger {
  */
 export const SYNC_BUDGET_MS = 500;
 
+/**
+ * Largest response a provider may read. Scrapers read pages and JSON; one that reads a video
+ * file or a runaway page into memory would otherwise take the whole server past its heap
+ * limit (seen with NuvioHub's 250 providers in a 384 MB container).
+ */
+export const MAX_PROVIDER_RESPONSE_BYTES = 16 * 1024 * 1024;
+
+class ResponseTooLargeError extends Error {
+  constructor(url: string) {
+    super(`response from ${hostOf(url)} is larger than ${MAX_PROVIDER_RESPONSE_BYTES / 1048576} MB`);
+    this.name = 'ResponseTooLargeError';
+  }
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return 'a server';
+  }
+}
+
+/** A Response whose body errors once it passes the size cap. Keeps url and redirected. */
+function capped(res: Response, onTooLarge: () => void): Response {
+  const declared = Number(res.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > MAX_PROVIDER_RESPONSE_BYTES) {
+    void res.body?.cancel().catch(() => {});
+    onTooLarge();
+    throw new ResponseTooLargeError(res.url);
+  }
+  if (!res.body) return res;
+  let seen = 0;
+  const body = res.body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, ctrl) {
+        seen += chunk.byteLength;
+        if (seen > MAX_PROVIDER_RESPONSE_BYTES) {
+          onTooLarge();
+          ctrl.error(new ResponseTooLargeError(res.url));
+        } else {
+          ctrl.enqueue(chunk);
+        }
+      },
+    }),
+  );
+  const out = new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
+  // Scrapers read the final URL after redirects; a new Response would report ''.
+  Object.defineProperties(out, { url: { value: res.url }, redirected: { value: res.redirected } });
+  return out;
+}
+
 /** Message of an error from any realm (sandbox errors are not host `Error` instances). */
 export function errorMessage(err: unknown): string {
   if (err && typeof err === 'object' && typeof (err as { message?: unknown }).message === 'string') {
@@ -58,7 +109,14 @@ const CALL_ENTRY = new vm.Script(
 );
 
 function axiosFor(signal: AbortSignal): AxiosStatic {
-  const make = (cfg: AxiosRequestConfig = {}) => axios.create({ timeout: 30_000, ...cfg, signal });
+  const make = (cfg: AxiosRequestConfig = {}) =>
+    axios.create({
+      timeout: 30_000,
+      ...cfg,
+      signal,
+      maxContentLength: MAX_PROVIDER_RESPONSE_BYTES,
+      maxBodyLength: MAX_PROVIDER_RESPONSE_BYTES,
+    });
   const instance = make() as unknown as AxiosStatic;
   return Object.assign(instance, {
     create: make,
@@ -97,8 +155,9 @@ export async function runProvider(script: vm.Script, args: RunArgs, opts: RunOpt
   const timers = new Set<NodeJS.Timeout>();
   const intervals = new Set<NodeJS.Timeout>();
 
-  const sandboxFetch: typeof fetch = (input, init) =>
-    fetch(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal });
+  const tooLarge = () => opts.log.warn(`[${opts.providerId}] a response passed ${MAX_PROVIDER_RESPONSE_BYTES / 1048576} MB and was cut off`);
+  const sandboxFetch: typeof fetch = async (input, init) =>
+    capped(await fetch(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal }), tooLarge);
 
   const ax = axiosFor(signal);
   const modules: Record<string, unknown> = {

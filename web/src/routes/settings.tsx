@@ -275,6 +275,14 @@ function Providers() {
       setState(s);
       setRepoUrl('');
       void qc.invalidateQueries({ queryKey: ['settings'] });
+      const added = s.repos.at(-1);
+      if (added?.kind === 'nuvio' && !added.error) {
+        toast({
+          tone: 'ok',
+          title: `${added.name || 'Repository'} added, switched off`,
+          detail: `Turn on all ${added.providerCount} providers with its switch, or pick some below.`,
+        });
+      }
     },
     onError: (err) => toast({ tone: 'error', title: 'Source not added', detail: errorText(err) }),
   });
@@ -285,6 +293,11 @@ function Providers() {
       void qc.invalidateQueries({ queryKey: ['settings'] });
     },
     onError: (err) => toast({ tone: 'error', title: 'Source not removed', detail: errorText(err) }),
+  });
+  const toggleRepo = useMutation({
+    mutationFn: ({ url, enabled }: { url: string; enabled: boolean }) => send<PluginsState>('PATCH', '/plugins/repos', { url, enabled }),
+    onSuccess: setState,
+    onError: (err) => toast({ tone: 'error', title: 'Source not updated', detail: errorText(err) }),
   });
   const toggle = useMutation({
     mutationFn: ({ key, enabled }: { key: string; enabled: boolean }) => send<PluginsState>('PATCH', `/plugins/${encodeURIComponent(key)}`, { enabled }),
@@ -333,6 +346,22 @@ function Providers() {
               {/* Addon URLs can hold API keys (debrid, say): the path is shown redacted. */}
               <span className="truncate font-mono text-[11px] text-muted" title={r.error ?? redactUrl(r.url)}>{r.error ?? redactUrl(r.url)}</span>
             </div>
+            {(() => {
+              const own = (data?.providers ?? []).filter((p) => p.repoUrl === r.url);
+              if (own.length === 0) return null;
+              const on = own.filter((p) => p.enabled).length;
+              return (
+                <span className="flex shrink-0 items-center gap-2">
+                  {r.kind === 'nuvio' && <span className="hidden font-mono text-[11px] text-muted sm:inline">{on}/{own.length} on</span>}
+                  <Switch
+                    label={`${on > 0 ? 'Turn off' : 'Turn on'} every provider in ${r.name || 'this source'}`}
+                    checked={on > 0}
+                    disabled={toggleRepo.isPending && toggleRepo.variables?.url === r.url}
+                    onChange={(v) => toggleRepo.mutate({ url: r.url, enabled: v })}
+                  />
+                </span>
+              );
+            })()}
             {removing === r.url ? (
               <span className="flex shrink-0 items-center gap-1">
                 <button type="button" autoFocus onClick={() => removeRepo.mutate(r.url)} className="h-8 rounded-lg bg-amber/15 px-2.5 text-xs font-medium text-amber">
@@ -378,13 +407,18 @@ function Providers() {
                   </span>
                   <span className="flex flex-wrap gap-1">
                     {p.kind === 'stremio' && <Chip variant="outline">Stremio</Chip>}
-                    {p.supportedTypes.map((t) => (
-                      <Chip key={t} variant="muted">{t === 'tv' ? 'series' : t}</Chip>
+                    {[...new Set(p.supportedTypes.map((t) => (t === 'tv' ? 'series' : t)))].map((t) => (
+                      <Chip key={t} variant="muted">{t}</Chip>
                     ))}
                     {p.formats.slice(0, 3).map((f) => (
                       <Chip key={f}>{f}</Chip>
                     ))}
                     {!p.ready && <Chip variant="amber" title={p.error}>{p.error ? 'broken' : 'not synced'}</Chip>}
+                    {p.duplicateOf && (
+                      <Chip variant="muted" title={duplicateNote(p.duplicateOf, data)}>
+                        duplicate
+                      </Chip>
+                    )}
                   </span>
                 </div>
                 <Switch
@@ -403,3 +437,10 @@ function Providers() {
   );
 }
 
+
+/** Which copy of a scraper runs instead of this one. */
+function duplicateNote(key: string, data: PluginsState): string {
+  const p = data.providers.find((x) => x.key === key);
+  const repo = p && data.repos.find((r) => r.url === p.repoUrl);
+  return p ? `Skipped: the copy from ${repo?.name || 'another repository'} (v${p.version}) runs instead. Turn that one off to use this one.` : 'Skipped: another copy runs instead.';
+}

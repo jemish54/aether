@@ -77,6 +77,23 @@ const MAX_SCRIPT_BYTES = 2 * 1024 * 1024;
 const FETCH_TIMEOUT = 15_000;
 const DOWNLOAD_CONCURRENCY = 6;
 
+/**
+ * Repos often carry copies of the same scraper (NuvioHub's 15 repos: 31 copies among 260).
+ * Copies share an id, compared without case or punctuation.
+ */
+const sameScraper = (id: string): string => id.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/** Version order for "1.2.10" > "1.2.9"; non-numeric parts are ignored. */
+export function compareVersions(a: string, b: string): number {
+  const pa = a.match(/\d+/g)?.map(Number) ?? [];
+  const pb = b.match(/\d+/g)?.map(Number) ?? [];
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
 export const providerKey = (repoUrl: string, id: string): string => `${repoUrl.toLowerCase()}:${id}`;
 const repoHash = (repoUrl: string): string => createHash('sha1').update(repoUrl.toLowerCase()).digest('hex').slice(0, 12);
 
@@ -157,6 +174,35 @@ export class PluginRegistry {
     return this.config.settings.manifestUrls.map((u) => this.index.repos[u]).filter((r): r is RepoRecord => !!r);
   }
 
+  /**
+   * Among enabled, ready copies of one scraper only one runs: the highest version, or on a tie
+   * the one from the repo listed first. Turning that copy off lets the next one run. Stremio
+   * addons are never merged: the same addon twice is two configurations (two debrid accounts,
+   * say). Returns each skipped copy's key, mapped to the key of the copy that runs.
+   */
+  private duplicates(type?: MediaType): Map<string, string> {
+    const winners = new Map<string, { key: string; version: string }>();
+    const groupOf = new Map<string, string>();
+    for (const r of this.activeRepos()) {
+      for (const sc of r.scrapers) {
+        if (!this.isEnabled(r.url, sc) || r.scriptErrors[sc.id] || r.scriptVersions[sc.id] === undefined) continue;
+        if (type && sc.supportedTypes && !sc.supportedTypes.includes(type)) continue;
+        const key = providerKey(r.url, sc.id);
+        const version = sc.version ?? '';
+        const id = sameScraper(sc.id);
+        groupOf.set(key, id);
+        const best = winners.get(id);
+        if (!best || compareVersions(version, best.version) > 0) winners.set(id, { key, version });
+      }
+    }
+    const skipped = new Map<string, string>();
+    for (const [key, id] of groupOf) {
+      const winner = winners.get(id)!.key;
+      if (winner !== key) skipped.set(key, winner);
+    }
+    return skipped;
+  }
+
   state(): PluginsState {
     const repos: RepoInfo[] = this.config.settings.manifestUrls.map((url) => {
       const r = this.index.repos[url];
@@ -170,6 +216,7 @@ export class PluginRegistry {
         ...(r?.error ? { error: r.error } : {}),
       };
     });
+    const duplicates = this.duplicates();
     const providers: ProviderInfo[] = this.activeRepos().flatMap((r): ProviderInfo[] =>
       r.addon
         ? [this.addonInfo(r, r.addon)]
@@ -192,6 +239,7 @@ export class PluginRegistry {
           settings: this.config.providers[key]?.settings ?? {},
           ready: !error && r.scriptVersions[s.id] !== undefined,
           ...(error ? { error } : {}),
+          ...(duplicates.has(key) ? { duplicateOf: duplicates.get(key) } : {}),
         };
       }),
     );
@@ -358,6 +406,16 @@ export class PluginRegistry {
     return true;
   }
 
+  /** Turns every provider of one source on or off. False when the source has none. */
+  async setRepoEnabled(url: string, enabled: boolean): Promise<boolean> {
+    const keys = this.state().providers.filter((p) => p.repoUrl === url).map((p) => p.key);
+    if (keys.length === 0) return false;
+    await this.config.updateProviders((p) => {
+      for (const key of keys) p[key] = { ...p[key], enabled };
+    });
+    return true;
+  }
+
   async setProviderSettings(key: string, settings: Record<string, unknown>): Promise<boolean> {
     const provider = this.state().providers.find((p) => p.key === key);
     if (!provider) return false;
@@ -370,6 +428,7 @@ export class PluginRegistry {
   /** Enabled, ready providers for a media type, compiled on first use. */
   async runnable(type: MediaType): Promise<RunnableProvider[]> {
     const out: RunnableProvider[] = [];
+    const duplicates = this.duplicates(type);
     for (const r of this.activeRepos()) {
       if (r.addon) {
         const a = r.addon;
@@ -382,6 +441,8 @@ export class PluginRegistry {
         if (!this.isEnabled(r.url, s) || r.scriptErrors[s.id] || r.scriptVersions[s.id] === undefined) continue;
         if (s.supportedTypes && !s.supportedTypes.includes(type)) continue;
         const key = providerKey(r.url, s.id);
+        // Another repo's copy of this scraper runs instead; this one is never compiled.
+        if (duplicates.has(key)) continue;
         let script = this.compiled.get(key);
         if (!script) {
           try {

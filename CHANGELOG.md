@@ -20,6 +20,16 @@ All notable changes to this project are documented here. The format follows
   second provider is credited on the first (**+1** on its provider badge) instead of listed
   twice. When the second copy names the file inside a torrent and the first did not, the file
   index is kept.
+- **Many-repo setups** (tested with all 15 repos of the NuvioHub plugin library, 253 providers):
+  - Copies of one scraper across repos (same id) run once: the newest version, or the first repo
+    on a tie. Settings marks the others **duplicate**; turning the running copy off hands over.
+    NuvioHub's repos hold 31 such copies.
+  - A search runs up to 64 providers at once (`PROVIDER_CONCURRENCY`) and queues the rest, each
+    timed from its own start. Searches with ~30 providers are unchanged.
+  - A Nuvio repo added in Settings starts switched off, and each source has one switch to turn
+    all its providers on or off.
+  - A provider can read at most 16 MB per response. One NuvioHub plugin fetched whole video files
+    to "probe" its links.
 - Each provider keeps its best 25 streams per resolution, in its own ranking (torrent addons
   answer with hundreds).
 - Stream rows show audio languages, read from each release name (e.g. `[Hindi … + English …]`).
@@ -54,6 +64,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The compose memory limit is **1 GB** (was 384 MB). It is a ceiling, not a reservation: a
+  default setup still uses ~70 MB at idle. Large setups need the room: with all NuvioHub repos,
+  some providers download multi-megabyte playlists on every search, and a 384 MB container ran
+  out of heap on the second search (searches peaked at ~630 MB).
 - **Silo is no longer part of the compose stack.** Aether is an add-on for a Silo server you
   already run: `docker-compose.yml` starts Aether and Gopeed only, with no `.env` needed.
   `MEDIA_ROOT` and `MEDIA_CONTAINER_ROOT` mean the same as in Silo's `.env` and keep Gopeed's

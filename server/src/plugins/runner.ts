@@ -14,6 +14,14 @@ export type Emit = <K extends keyof StreamEvents>(event: K, data: StreamEvents[K
  */
 const MAX_PER_RESOLUTION = 25;
 
+/**
+ * Providers running at once (PROVIDER_CONCURRENCY). Every scraper gets its own sandbox and
+ * its own requests. The default setup (~30 providers) runs all at once; with hundreds enabled
+ * (NuvioHub's 15 repos hold 255) the rest queue, which keeps the event loop responsive: 64 at
+ * a time timed out less than all at once. Each provider's timeout starts when it starts.
+ */
+export const MAX_CONCURRENT_PROVIDERS = 64;
+
 /** How long checks of direct links may run on after the last provider answers. */
 const CHECK_GRACE_MS = 6_000;
 
@@ -24,6 +32,8 @@ export interface RunOptions {
   emit: Emit;
   /** The title's IMDb id, looked up only when a Stremio addon needs it. */
   imdbId?: () => Promise<string | null>;
+  /** Providers running at once (tests lower it). */
+  concurrency?: number;
 }
 
 const hostOf = (url: string): string | null => {
@@ -77,48 +87,54 @@ export async function runStreams(registry: PluginRegistry, query: StreamQuery, o
     return normalizeResults(list, p.key, p.name);
   };
 
-  await Promise.all(
-    providers.map(async (p) => {
-      const t0 = performance.now();
-      const ms = () => Math.round(performance.now() - t0);
-      try {
-        const found = limitPerResolution(await fetchOne(p));
-        if (opts.signal.aborted) return;
-        const streams: Stream[] = [];
-        for (const s of found) {
-          const key = dedupeKey(s);
-          const first = shown.get(key);
-          if (!first) {
-            shown.set(key, s);
-            streams.push(s);
-          } else if (first.provider !== p.name && !first.alsoFrom.includes(p.name)) {
-            first.alsoFrom.push(p.name);
-            // A season pack from one source, the episode's file index from another: keep both.
-            const fileIdx = first.fileIdx === null && s.fileIdx !== null ? s.fileIdx : undefined;
-            if (fileIdx !== undefined) first.fileIdx = fileIdx;
-            opts.emit('stream:also', { id: first.id, provider: p.name, ...(fileIdx !== undefined ? { fileIdx } : {}) });
-          }
-        }
-        total += streams.length;
-        answered++;
-        opts.emit('provider:result', { key: p.key, name: p.name, ms: ms(), streams });
-        // An addon's own links are often resolve endpoints (a debrid add, say): only a real
-        // download may open them, never a check.
-        const own = p.kind === 'stremio' ? hostOf(addonBase(p.manifestUrl)) : null;
-        checker.add(own ? streams.filter((s) => hostOf(s.url) !== own) : streams);
-      } catch (err) {
-        if (opts.signal.aborted) return;
-        if (err instanceof ProviderTimeoutError) {
-          timedOut++;
-          opts.emit('provider:timeout', { key: p.key, name: p.name, ms: ms() });
-        } else {
-          failed++;
-          const message = errorMessage(err);
-          opts.emit('provider:error', { key: p.key, name: p.name, ms: ms(), error: message.slice(0, 300) });
+  const runOne = async (p: RunnableProvider) => {
+    const t0 = performance.now();
+    const ms = () => Math.round(performance.now() - t0);
+    try {
+      const found = limitPerResolution(await fetchOne(p));
+      if (opts.signal.aborted) return;
+      const streams: Stream[] = [];
+      for (const s of found) {
+        const key = dedupeKey(s);
+        const first = shown.get(key);
+        if (!first) {
+          shown.set(key, s);
+          streams.push(s);
+        } else if (first.provider !== p.name && !first.alsoFrom.includes(p.name)) {
+          first.alsoFrom.push(p.name);
+          // A season pack from one source, the episode's file index from another: keep both.
+          const fileIdx = first.fileIdx === null && s.fileIdx !== null ? s.fileIdx : undefined;
+          if (fileIdx !== undefined) first.fileIdx = fileIdx;
+          opts.emit('stream:also', { id: first.id, provider: p.name, ...(fileIdx !== undefined ? { fileIdx } : {}) });
         }
       }
-    }),
-  );
+      total += streams.length;
+      answered++;
+      opts.emit('provider:result', { key: p.key, name: p.name, ms: ms(), streams });
+      // An addon's own links are often resolve endpoints (a debrid add, say): only a real
+      // download may open them, never a check.
+      const own = p.kind === 'stremio' ? hostOf(addonBase(p.manifestUrl)) : null;
+      checker.add(own ? streams.filter((s) => hostOf(s.url) !== own) : streams);
+    } catch (err) {
+      if (opts.signal.aborted) return;
+      if (err instanceof ProviderTimeoutError) {
+        timedOut++;
+        opts.emit('provider:timeout', { key: p.key, name: p.name, ms: ms() });
+      } else {
+        failed++;
+        const message = errorMessage(err);
+        opts.emit('provider:error', { key: p.key, name: p.name, ms: ms(), error: message.slice(0, 300) });
+      }
+    }
+  };
+
+  // A fixed pool works through the queue; a closed search starts nothing new.
+  let next = 0;
+  const worker = async () => {
+    while (next < providers.length && !opts.signal.aborted) await runOne(providers[next++] as RunnableProvider);
+  };
+  const size = Math.max(1, Math.min(opts.concurrency ?? MAX_CONCURRENT_PROVIDERS, providers.length));
+  await Promise.all(Array.from({ length: size }, worker));
   await checker.settle(CHECK_GRACE_MS);
 
   return { total, durationMs: Math.round(performance.now() - started), answered, failed, timedOut };
