@@ -1,7 +1,7 @@
 import type { Stream, StreamEvents, StreamQuery } from '@aether/shared';
 import { LinkChecker } from './link-check.js';
 import { dedupeKey, normalizeResults } from './normalize.js';
-import type { PluginRegistry, RunnableProvider } from './registry.js';
+import type { NuvioRunnable, PluginRegistry, RunnableProvider } from './registry.js';
 import { ProviderTimeoutError, errorMessage, runProvider, type ProviderLogger } from './sandbox.js';
 import { addonBase, fetchStremioStreams, stremioId } from './stremio.js';
 
@@ -66,15 +66,45 @@ export async function runStreams(registry: PluginRegistry, query: StreamQuery, o
   let failed = 0;
   let timedOut = 0;
 
-  const fetchOne = async (p: RunnableProvider): Promise<Stream[]> => {
-    if (p.kind === 'nuvio') {
-      const raw = await runProvider(
-        p.script,
-        { tmdbId: query.tmdbId, mediaType: query.type, season: query.season, episode: query.episode },
-        { providerId: p.id, settings: p.settings, timeoutMs: opts.timeoutMs, signal: opts.signal, log: opts.log },
-      );
-      return normalizeResults(raw, p.key, p.name);
+  const runNuvio = async (p: NuvioRunnable): Promise<Stream[]> => {
+    const raw = await runProvider(
+      p.script,
+      { tmdbId: query.tmdbId, mediaType: query.type, season: query.season, episode: query.episode },
+      { providerId: p.id, settings: p.settings, timeoutMs: opts.timeoutMs, signal: opts.signal, log: opts.log },
+    );
+    return normalizeResults(raw, p.key, p.name);
+  };
+
+  /**
+   * Runs a scraper and, when it finds nothing (no streams, an error or a timeout), the other
+   * repos' copies of it in turn, each with its own timeout. The first copy to find streams
+   * answers, and is tried first from the next search on.
+   */
+  const runCopies = async (p: NuvioRunnable): Promise<Stream[]> => {
+    let answered = false;
+    let failure: unknown = null;
+    for (let i = 0; i <= p.fallbacks.length && !opts.signal.aborted; i++) {
+      const copy = i === 0 ? p : await registry.copy(p.fallbacks[i - 1]!);
+      if (!copy) continue;
+      try {
+        const found = await runNuvio(copy);
+        if (found.length > 0) {
+          registry.noteFound(copy.key);
+          if (copy !== p) opts.log.debug(`[${p.id}] found nothing; the copy ${copy.key} answered instead`);
+          return found;
+        }
+        answered = true;
+      } catch (err) {
+        failure ??= err;
+      }
     }
+    // An answer with no streams is the outcome to show; otherwise the first failure.
+    if (answered || failure === null) return [];
+    throw failure;
+  };
+
+  const fetchOne = async (p: RunnableProvider): Promise<Stream[]> => {
+    if (p.kind === 'nuvio') return runCopies(p);
     const id = stremioId(p.addon, query, await imdbId());
     if (!id) throw new Error('needs an IMDb id, and TMDB has none for this title');
     let list: unknown[];

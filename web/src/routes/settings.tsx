@@ -442,5 +442,7 @@ function Providers() {
 function duplicateNote(key: string, data: PluginsState): string {
   const p = data.providers.find((x) => x.key === key);
   const repo = p && data.repos.find((r) => r.url === p.repoUrl);
-  return p ? `Skipped: the copy from ${repo?.name || 'another repository'} (v${p.version}) runs instead. Turn that one off to use this one.` : 'Skipped: another copy runs instead.';
+  return p
+    ? `Backup copy: the one from ${repo?.name || 'another repository'} (v${p.version}) runs first, and this one runs only when it finds nothing.`
+    : 'Backup copy: another copy runs first.';
 }

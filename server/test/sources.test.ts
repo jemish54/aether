@@ -96,7 +96,7 @@ test('version order', () => {
   assert.equal(compareVersions('1.0', '1.0.0'), 0);
 });
 
-test('a copy of a scraper from a second repo runs once: the newest copy, or the first repo on a tie', async (ctx) => {
+test('a copy of a scraper from a second repo runs once: before any results, the newest copy, or the first repo on a tie', async (ctx) => {
   const up = await startRepos();
   const t = await makeApp({ NUVIO_MANIFEST_URLS: `${up.a},${up.b}` });
   ctx.after(async () => {
@@ -169,4 +169,67 @@ test('an added Nuvio repo starts switched off; one switch turns a whole source o
 
   res = await t.app.inject({ method: 'PATCH', url: '/api/plugins/repos', payload: { url: `${up.url}/nope/manifest.json`, enabled: true } });
   assert.equal(res.statusCode, 404);
+});
+
+test('when the copy that runs finds nothing, the next copy answers and runs first from then on', async (ctx) => {
+  const hits: string[] = [];
+  const up = await fakeUpstream((f) => {
+    const manifest = (name: string, version: string) => ({
+      name,
+      version: '1',
+      scrapers: [{ id: 'hdhub', name: 'HDHub', version, filename: 'hdhub.js', supportedTypes: ['movie'] }],
+    });
+    // The newer copy (B) points at a dead mirror and finds nothing; the older one (A) works.
+    f.get('/a/manifest.json', async () => manifest('Repo A', '1.0.1'));
+    f.get('/b/manifest.json', async () => manifest('Repo B', '1.1.0'));
+    f.get('/hit/:repo', async (req) => {
+      hits.push((req.params as { repo: string }).repo);
+      return 'ok';
+    });
+    f.get('/:repo/hdhub.js', async (req, reply) => {
+      const { repo } = req.params as { repo: string };
+      const streams = repo === 'a' ? `[{ name: 'HDHub', title: 'A 1080p', url: 'https://cdn.example/a.mkv' }]` : '[]';
+      return reply.type('application/javascript').send(`
+module.exports = { getStreams: async function () {
+  await (await fetch('http://${req.headers.host}/hit/${repo}')).text();
+  return ${streams};
+} };`);
+    });
+  });
+  const a = `${up.url}/a/manifest.json`;
+  const b = `${up.url}/b/manifest.json`;
+  const t = await makeApp({ NUVIO_MANIFEST_URLS: `${a},${b}` });
+  ctx.after(async () => {
+    await t.close();
+    await up.close();
+  });
+  await t.ctx.plugins.sync();
+  const key = (repo: string) => `${repo.toLowerCase()}:hdhub`;
+  const duplicateOf = () => Object.fromEntries(t.ctx.plugins.state().providers.map((p) => [p.key, p.duplicateOf ?? null]));
+  assert.deepEqual(duplicateOf(), { [key(a)]: key(b), [key(b)]: null }, 'the newer version starts in front');
+
+  const search = async () => {
+    const results: { key: string; streams: { title: string }[] }[] = [];
+    await runStreams(t.ctx.plugins, { tmdbId: '872906', type: 'movie' }, {
+      timeoutMs: 5_000,
+      signal: AbortSignal.timeout(10_000),
+      log: { debug() {}, warn() {} },
+      emit: (event, data) => {
+        if (event === 'provider:result') results.push(data as (typeof results)[number]);
+      },
+    });
+    return results;
+  };
+
+  let results = await search();
+  assert.deepEqual(hits, ['b', 'a']);
+  assert.equal(results.length, 1, 'one provider row');
+  assert.equal(results[0]!.key, key(b), 'reported in the row the search started with');
+  assert.equal(results[0]!.streams.length, 1);
+  assert.deepEqual(duplicateOf(), { [key(a)]: null, [key(b)]: key(a) }, 'the copy that delivered moves in front');
+
+  hits.length = 0;
+  results = await search();
+  assert.deepEqual(hits, ['a'], 'the empty copy is not run again');
+  assert.equal(results[0]!.key, key(a));
 });

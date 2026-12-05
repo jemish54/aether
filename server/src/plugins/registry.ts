@@ -62,6 +62,8 @@ export interface NuvioRunnable extends RunnableBase {
   kind: 'nuvio';
   settings: Record<string, unknown>;
   script: vm.Script;
+  /** Other repos' copies of this scraper, best first: tried in turn when this one finds nothing. */
+  fallbacks: string[];
 }
 
 /** A Stremio addon: streams fetched from its HTTP API. */
@@ -135,6 +137,8 @@ async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) 
 export class PluginRegistry {
   private index: IndexFile = { version: 1, repos: {} };
   private compiled = new Map<string, vm.Script>();
+  /** When each provider last found streams (kept in memory: a restart relearns it in one search). */
+  private lastFound = new Map<string, number>();
   private syncing: Promise<RefreshResult> | null = null;
 
   private constructor(
@@ -175,32 +179,46 @@ export class PluginRegistry {
   }
 
   /**
-   * Among enabled, ready copies of one scraper only one runs: the highest version, or on a tie
-   * the one from the repo listed first. Turning that copy off lets the next one run. Stremio
+   * Copies of one scraper among the enabled, ready ones, in the order they are tried: the copy
+   * that most recently found streams, then the highest version, then the repo listed first.
+   * Version numbers from different authors say little (NuvioHub's newest HDHub4U copy finds
+   * nothing while an older one works), so a copy that delivers moves to the front. Stremio
    * addons are never merged: the same addon twice is two configurations (two debrid accounts,
-   * say). Returns each skipped copy's key, mapped to the key of the copy that runs.
+   * say). Only groups with more than one copy are returned.
    */
-  private duplicates(type?: MediaType): Map<string, string> {
-    const winners = new Map<string, { key: string; version: string }>();
-    const groupOf = new Map<string, string>();
+  private copies(type?: MediaType): string[][] {
+    const groups = new Map<string, { key: string; version: string; order: number }[]>();
+    let order = 0;
     for (const r of this.activeRepos()) {
       for (const sc of r.scrapers) {
         if (!this.isEnabled(r.url, sc) || r.scriptErrors[sc.id] || r.scriptVersions[sc.id] === undefined) continue;
         if (type && sc.supportedTypes && !sc.supportedTypes.includes(type)) continue;
-        const key = providerKey(r.url, sc.id);
-        const version = sc.version ?? '';
         const id = sameScraper(sc.id);
-        groupOf.set(key, id);
-        const best = winners.get(id);
-        if (!best || compareVersions(version, best.version) > 0) winners.set(id, { key, version });
+        const group = groups.get(id) ?? [];
+        group.push({ key: providerKey(r.url, sc.id), version: sc.version ?? '', order: order++ });
+        groups.set(id, group);
       }
     }
+    const found = (key: string) => this.lastFound.get(key) ?? 0;
+    return [...groups.values()]
+      .filter((g) => g.length > 1)
+      .map((g) =>
+        g
+          .sort((a, b) => found(b.key) - found(a.key) || compareVersions(b.version, a.version) || a.order - b.order)
+          .map((c) => c.key),
+      );
+  }
+
+  /** Each copy that does not run first, mapped to the key of the copy that does. */
+  private duplicates(type?: MediaType): Map<string, string> {
     const skipped = new Map<string, string>();
-    for (const [key, id] of groupOf) {
-      const winner = winners.get(id)!.key;
-      if (winner !== key) skipped.set(key, winner);
-    }
+    for (const [first, ...rest] of this.copies(type)) for (const key of rest) skipped.set(key, first!);
     return skipped;
+  }
+
+  /** Records that a provider found streams, so its copy is tried first from now on. */
+  noteFound(key: string): void {
+    this.lastFound.set(key, Date.now());
   }
 
   state(): PluginsState {
@@ -428,7 +446,12 @@ export class PluginRegistry {
   /** Enabled, ready providers for a media type, compiled on first use. */
   async runnable(type: MediaType): Promise<RunnableProvider[]> {
     const out: RunnableProvider[] = [];
-    const duplicates = this.duplicates(type);
+    const fallbacks = new Map<string, string[]>();
+    const skipped = new Set<string>();
+    for (const [first, ...rest] of this.copies(type)) {
+      fallbacks.set(first!, rest);
+      for (const key of rest) skipped.add(key);
+    }
     for (const r of this.activeRepos()) {
       if (r.addon) {
         const a = r.addon;
@@ -441,21 +464,38 @@ export class PluginRegistry {
         if (!this.isEnabled(r.url, s) || r.scriptErrors[s.id] || r.scriptVersions[s.id] === undefined) continue;
         if (s.supportedTypes && !s.supportedTypes.includes(type)) continue;
         const key = providerKey(r.url, s.id);
-        // Another repo's copy of this scraper runs instead; this one is never compiled.
-        if (duplicates.has(key)) continue;
-        let script = this.compiled.get(key);
-        if (!script) {
-          try {
-            script = compileProvider(await readFile(this.scriptPath(r.url, s.id), 'utf8'), `${s.id}.js`);
-            this.compiled.set(key, script);
-          } catch (err) {
-            r.scriptErrors[s.id] = (err as Error).message;
-            continue;
-          }
-        }
-        out.push({ kind: 'nuvio', key, id: s.id, name: s.name, settings: this.config.providers[key]?.settings ?? {}, script });
+        // Another repo's copy of this scraper runs first; this one is compiled only if needed.
+        if (skipped.has(key)) continue;
+        const p = await this.compile(r, s, fallbacks.get(key) ?? []);
+        if (p) out.push(p);
       }
     }
     return out;
+  }
+
+  /** A skipped copy, compiled when the copy before it found nothing. null once it is gone. */
+  async copy(key: string): Promise<NuvioRunnable | null> {
+    for (const r of this.activeRepos()) {
+      const s = r.scrapers.find((x) => providerKey(r.url, x.id) === key);
+      if (s && this.isEnabled(r.url, s) && !r.scriptErrors[s.id] && r.scriptVersions[s.id] !== undefined) {
+        return this.compile(r, s, []);
+      }
+    }
+    return null;
+  }
+
+  private async compile(r: RepoRecord, s: RepoRecord['scrapers'][number], fallbacks: string[]): Promise<NuvioRunnable | null> {
+    const key = providerKey(r.url, s.id);
+    let script = this.compiled.get(key);
+    if (!script) {
+      try {
+        script = compileProvider(await readFile(this.scriptPath(r.url, s.id), 'utf8'), `${s.id}.js`);
+        this.compiled.set(key, script);
+      } catch (err) {
+        r.scriptErrors[s.id] = (err as Error).message;
+        return null;
+      }
+    }
+    return { kind: 'nuvio', key, id: s.id, name: s.name, settings: this.config.providers[key]?.settings ?? {}, script, fallbacks };
   }
 }

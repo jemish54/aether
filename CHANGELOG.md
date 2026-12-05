@@ -21,9 +21,11 @@ All notable changes to this project are documented here. The format follows
   twice. When the second copy names the file inside a torrent and the first did not, the file
   index is kept.
 - **Many-repo setups** (tested with all 15 repos of the NuvioHub plugin library, 253 providers):
-  - Copies of one scraper across repos (same id) run once: the newest version, or the first repo
-    on a tie. Settings marks the others **duplicate**; turning the running copy off hands over.
-    NuvioHub's repos hold 31 such copies.
+  - Copies of one scraper across repos (same id) run once: the copy that last found streams, else
+    the newest version, else the first repo. Settings marks the others **duplicate**. They are
+    backups: when the running copy finds nothing (no streams, an error or a timeout), the next
+    one is tried in the same search, and a backup that delivers runs first from then on.
+    NuvioHub's repos hold 31 such copies; of its four HDHub4U copies only an older one works.
   - A search runs up to 64 providers at once (`PROVIDER_CONCURRENCY`) and queues the rest, each
     timed from its own start. Searches with ~30 providers are unchanged.
   - A Nuvio repo added in Settings starts switched off, and each source has one switch to turn
