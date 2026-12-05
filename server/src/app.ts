@@ -4,6 +4,8 @@ import fastifyStatic from '@fastify/static';
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
 import type { ApiError } from '@aether/shared';
 import type { AppContext } from './context.js';
+import { HttpError, UpstreamError } from './lib/http.js';
+import { catalogRoutes } from './routes/catalog.js';
 import { healthRoutes } from './routes/health.js';
 import { pluginRoutes } from './routes/plugins.js';
 import { settingsRoutes } from './routes/settings.js';
@@ -35,6 +37,15 @@ export async function buildApp(ctx: AppContext, opts: { logger?: boolean } = {})
     if (err.validation) {
       return reply.status(400).send(errorBody('BAD_REQUEST', err.message));
     }
+    if (err instanceof HttpError) {
+      return reply.status(err.statusCode).send(errorBody(err.code, err.message));
+    }
+    if ((err as unknown) instanceof UpstreamError) {
+      // Upstream messages are built from safeUrl(): no credentials, no query strings.
+      const up = err as unknown as UpstreamError;
+      req.log.warn({ service: up.service, status: up.status }, up.message);
+      return reply.status(502).send(errorBody('UPSTREAM_ERROR', up.message));
+    }
     const status = err.statusCode && err.statusCode >= 400 ? err.statusCode : 500;
     if (status >= 500) req.log.error({ err }, 'request failed');
     return reply
@@ -45,6 +56,7 @@ export async function buildApp(ctx: AppContext, opts: { logger?: boolean } = {})
   await app.register(healthRoutes, { prefix: '/api', version: env.version, providerCounts: () => ctx.plugins.counts() });
   await app.register(settingsRoutes, { prefix: '/api', ctx });
   await app.register(pluginRoutes, { prefix: '/api', ctx });
+  await app.register(catalogRoutes, { prefix: '/api', ctx });
 
   if (env.webDir) {
     await app.register(fastifyStatic, {

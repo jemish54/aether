@@ -4,6 +4,9 @@ import type { Settings } from '@aether/shared';
 import { ConfigStore, defaultsFromEnv } from './config/store.js';
 import type { Env } from './env.js';
 import { PluginRegistry } from './plugins/registry.js';
+import { SiloService } from './services/silo.js';
+import { TmdbClient } from './services/tmdb.js';
+import { TMDB_API } from './services/upstreams.js';
 
 export interface AppEvents {
   'settings:changed': [Settings];
@@ -14,11 +17,22 @@ export interface AppContext {
   env: Env;
   config: ConfigStore;
   plugins: PluginRegistry;
+  tmdb: TmdbClient;
+  silo: SiloService;
   events: EventEmitter<AppEvents>;
 }
 
 export async function createContext(env: Env, envVars: Record<string, string | undefined> = process.env): Promise<AppContext> {
   const config = await ConfigStore.open(join(env.dataDir, 'config.json'), defaultsFromEnv(envVars));
   const plugins = await PluginRegistry.open(env.dataDir, config);
-  return { env, config, plugins, events: new EventEmitter<AppEvents>() };
+  const settings = () => config.settings;
+  const tmdb = new TmdbClient(settings, envVars.TMDB_API_BASE?.replace(/\/+$/, '') || TMDB_API);
+  const silo = new SiloService(settings);
+  const events = new EventEmitter<AppEvents>();
+  events.on('settings:changed', () => {
+    // A new key or URL makes cached answers wrong; they are cheap to refetch.
+    tmdb.clearCache();
+    silo.invalidate();
+  });
+  return { env, config, plugins, tmdb, silo, events };
 }

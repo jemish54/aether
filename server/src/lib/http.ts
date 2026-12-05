@@ -80,3 +80,15 @@ export async function requestJson<T>(
   }
   return { status: res.status, data: data as T };
 }
+
+/** An error whose status, code and message are safe to show the client as-is. */
+export class HttpError extends Error {
+  constructor(
+    readonly statusCode: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'HttpError';
+  }
+}
