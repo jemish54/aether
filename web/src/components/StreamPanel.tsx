@@ -339,8 +339,13 @@ function StreamRow({ s, best, selected, state, onFocus, onSend }: {
           <Chip>{PROTOCOL_LABEL[s.protocol]}</Chip>
           <Chip variant="muted" className="max-w-36 truncate">{s.provider}</Chip>
           {s.linkKind === 'page' && (
-            <Chip variant="amber" title="This link opens a web page, not a file: Gopeed would save the page. Best match skips it.">
+            <Chip variant="amber" title="This link opens a web page, and Aether could not find the file behind it yet. Sending looks again; Best match skips it.">
               Web page
+            </Chip>
+          )}
+          {s.pageUrl && (
+            <Chip variant="muted" title={`The provider gave a web page; Aether found the file behind it.\nPage: ${s.pageUrl}`}>
+              From page
             </Chip>
           )}
           {s.linkKind === 'unreachable' && (

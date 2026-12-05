@@ -21,6 +21,10 @@ export const DownloadStreamSchema = Type.Object({
   headers: Type.Optional(Type.Record(Type.String(), Type.String())),
   title: Type.Optional(Type.String({ maxLength: 2000 })),
   name: Type.Optional(Type.String({ maxLength: 500 })),
+  /** What the inspector found at the link, so a send can skip checking a known file again. */
+  linkKind: Type.Optional(Nullable(Type.Union([Type.Literal('file'), Type.Literal('playlist'), Type.Literal('page'), Type.Literal('unreachable')]))),
+  /** The landing page a file link was resolved from (see Stream.pageUrl). */
+  pageUrl: Type.Optional(Nullable(Type.String({ pattern: '^https?://', maxLength: 16_384 }))),
 });
 export type DownloadStream = Static<typeof DownloadStreamSchema>;
 

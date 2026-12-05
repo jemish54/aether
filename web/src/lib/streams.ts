@@ -79,7 +79,18 @@ export function runStreams(target: StreamTarget, onUpdate: (run: StreamRun) => v
     push({
       ...run,
       streams: run.streams.map((s) =>
-        s.id === d.id ? { ...s, linkKind: d.linkKind ?? s.linkKind, sizeBytes: d.sizeBytes, size: d.size } : s,
+        s.id === d.id
+          ? {
+              ...s,
+              linkKind: d.linkKind ?? s.linkKind,
+              sizeBytes: d.sizeBytes,
+              size: d.size,
+              // A web page resolved to its file: the file link replaces the page.
+              url: d.url ?? s.url,
+              pageUrl: d.pageUrl ?? s.pageUrl,
+              languages: d.languages ?? s.languages,
+            }
+          : s,
       ),
     });
   });

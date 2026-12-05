@@ -194,6 +194,20 @@ test('handoff, watcher, one debounced scan per folder, and safe remove', async (
 
   res = await t.app.inject({ method: 'POST', url: '/api/transfers/missing/remove' });
   assert.equal(res.statusCode, 404);
+
+  // A failed download: removing deletes the Gopeed task, its partial file and Aether's record.
+  await t.app.inject({ method: 'POST', url: '/api/downloads', payload: episode(4) });
+  (gp.tasks.get('task4') as FakeTask).status = 'error';
+  res = await t.app.inject({ method: 'POST', url: '/api/transfers/task4/remove' });
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(gp.deleted.at(-1), { id: 'task4', force: 'true' });
+  // Already gone from Gopeed: Aether still forgets it instead of answering 404.
+  await t.app.inject({ method: 'POST', url: '/api/downloads', payload: episode(5) });
+  gp.tasks.delete('task5');
+  res = await t.app.inject({ method: 'POST', url: '/api/transfers/task5/remove' });
+  assert.equal(res.statusCode, 200);
+  const kept = JSON.parse(await readFile(join(t.dataDir, 'tasks.json'), 'utf8'));
+  assert.ok(!('task4' in kept) && !('task5' in kept));
   res = await t.app.inject({ method: 'POST', url: '/api/transfers/missing/pause' });
   assert.equal(res.statusCode, 502);
   assert.match(res.json().error.message, /task not found/);
@@ -216,4 +230,51 @@ test('tasks removed in Gopeed are forgotten, and a scan without Silo is skipped'
   const stored = JSON.parse(await readFile(join(t.dataDir, 'tasks.json'), 'utf8'));
   assert.deepEqual(Object.keys(stored), ['task2']);
   assert.equal(stored.task2.scan, 'skipped');
+});
+
+test('a send looks behind a web page for its file, and refuses a page it cannot resolve', async (ctx) => {
+  const gp = await fakeGopeed();
+  const t = await makeApp({ GOPEED_URL: gp.url, GOPEED_TOKEN: TOKEN });
+  ctx.after(() => Promise.all([t.close(), gp.close()]));
+  const checked: string[] = [];
+  const kinds: Record<string, 'file' | 'page' | 'unreachable'> = {
+    'https://hub.example/landing': 'page',
+    'https://hub.example/captcha': 'page',
+    'https://cdn.example/expired.mkv': 'unreachable',
+  };
+  t.ctx.transfers.links = {
+    check: async (url) => {
+      checked.push(url);
+      return { kind: kinds[url] ?? 'file', sizeBytes: null, status: 200 };
+    },
+    resolve: async (url) => (url === 'https://hub.example/landing' ? { url: 'https://cdn.example/fresh.mkv', sizeBytes: 1, filename: null } : null),
+  };
+  const movie = (stream: Record<string, unknown>) => ({
+    media: { type: 'movie', tmdbId: 603, title: 'The Matrix', year: '1999' },
+    stream: { protocol: 'http', ...stream },
+  });
+
+  let res = await t.app.inject({ method: 'POST', url: '/api/downloads', payload: movie({ url: 'https://hub.example/landing' }) });
+  assert.equal(res.statusCode, 201);
+  assert.equal(gp.tasks.get('task1')?.meta.req.url, 'https://cdn.example/fresh.mkv');
+
+  res = await t.app.inject({ method: 'POST', url: '/api/downloads', payload: movie({ url: 'https://hub.example/captcha' }) });
+  assert.equal(res.statusCode, 422);
+  assert.equal(res.json().error.code, 'LINK_IS_PAGE');
+  assert.equal(gp.tasks.size, 1, 'nothing sent to Gopeed');
+
+  // A resolved file link that has expired is found again from its page.
+  res = await t.app.inject({
+    method: 'POST',
+    url: '/api/downloads',
+    payload: movie({ url: 'https://cdn.example/expired.mkv', linkKind: 'file', pageUrl: 'https://hub.example/landing' }),
+  });
+  assert.equal(res.statusCode, 201);
+  assert.equal(gp.tasks.get('task2')?.meta.req.url, 'https://cdn.example/fresh.mkv');
+
+  // A link the inspector already found to be a file is sent without another check.
+  checked.length = 0;
+  res = await t.app.inject({ method: 'POST', url: '/api/downloads', payload: movie({ url: 'https://cdn.example/ok.mkv', linkKind: 'file' }) });
+  assert.equal(res.statusCode, 201);
+  assert.deepEqual(checked, []);
 });

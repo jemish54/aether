@@ -84,6 +84,11 @@ export interface Stream {
   /** Audio languages named in the release info, e.g. ["Hindi", "English"], or ["Multi audio"]. */
   languages: string[];
   linkKind: LinkKind | null;
+  /**
+   * The web page this link was found behind, when the provider gave a landing page and the
+   * server resolved it to the file. Lets a send look again if the file link has expired.
+   */
+  pageUrl: string | null;
 }
 
 export const StreamQuerySchema = Type.Object({
@@ -101,7 +106,17 @@ export interface StreamEvents {
   'provider:error': { key: string; name: string; ms: number; error: string };
   'provider:timeout': { key: string; name: string; ms: number };
   /** A direct link was checked: its exact size, and whether it is really a file. */
-  'stream:check': { id: string; linkKind: LinkKind | null; sizeBytes: number | null; size: string | null };
+  'stream:check': {
+    id: string;
+    linkKind: LinkKind | null;
+    sizeBytes: number | null;
+    size: string | null;
+    /** Set when a web page was resolved to its file: the file link replaces the stream's URL. */
+    url?: string;
+    pageUrl?: string;
+    /** Audio languages read from the file name the server reported, when the release info had none. */
+    languages?: string[];
+  };
   done: { total: number; durationMs: number; answered: number; failed: number; timedOut: number };
 }
 

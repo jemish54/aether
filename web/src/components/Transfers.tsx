@@ -105,6 +105,7 @@ export function TransfersDrawer() {
   const active = tasks.filter(isActive);
   const finished = tasks.filter((t) => !isActive(t));
   const shown = tab === 'active' ? active : finished;
+  const failed = active.filter((t) => t.status === 'error');
 
   return (
     <div className="fixed inset-0 z-40">
@@ -146,6 +147,7 @@ export function TransfersDrawer() {
             </button>
           ))}
         </div>
+        {tab === 'active' && failed.length > 0 && <ClearFailed tasks={failed} />}
         <div className="mt-3 flex-1 overflow-y-auto px-3 pb-5">
           {error ? (
             <DrawerNote>{error instanceof ApiRequestError ? error.message : 'Could not load transfers'}</DrawerNote>
@@ -169,6 +171,56 @@ export function TransfersDrawer() {
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Deletes every failed download in one go: Gopeed tasks, partial files and Aether's records. */
+function ClearFailed({ tasks }: { tasks: Transfer[] }) {
+  const qc = useQueryClient();
+  const [state, setState] = useState<'idle' | 'confirm' | 'busy'>('idle');
+  useEffect(() => {
+    if (state !== 'confirm') return;
+    const id = setTimeout(() => setState('idle'), 6_000);
+    return () => clearTimeout(id);
+  }, [state]);
+
+  async function clear() {
+    setState('busy');
+    const results = await Promise.allSettled(tasks.map((t) => send('POST', `/transfers/${encodeURIComponent(t.id)}/remove`)));
+    await qc.invalidateQueries({ queryKey: ['transfers'] });
+    const failures = results.filter((r) => r.status === 'rejected').length;
+    if (failures > 0) toast({ tone: 'error', title: `Could not delete ${failures} of ${tasks.length} failed downloads` });
+    setState('idle');
+  }
+
+  return (
+    <div className="mx-5 mt-3 flex items-center justify-between gap-3 rounded-[10px] bg-amber/8 px-3 py-2 text-[13px]">
+      <span className="min-w-0 text-amber">
+        {tasks.length} failed {tasks.length === 1 ? 'download' : 'downloads'}
+      </span>
+      {state === 'idle' ? (
+        <button type="button" onClick={() => setState('confirm')} className="shrink-0 rounded-lg px-2 py-1 font-medium text-amber hover:bg-amber/10">
+          Clear failed
+        </button>
+      ) : (
+        <span className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            autoFocus
+            disabled={state === 'busy'}
+            onClick={() => void clear()}
+            className="rounded-lg bg-amber/15 px-2.5 py-1 font-medium text-amber disabled:opacity-60"
+          >
+            {state === 'busy' ? 'Deleting…' : 'Delete all and their files'}
+          </button>
+          {state === 'confirm' && (
+            <button type="button" onClick={() => setState('idle')} aria-label="Keep them" title="Keep them" className="grid size-7 place-items-center rounded-lg text-muted hover:bg-white/6 hover:text-ink">
+              <X size={14} />
+            </button>
+          )}
+        </span>
+      )}
     </div>
   );
 }
@@ -211,6 +263,13 @@ function TransferRow({ t }: { t: Transfer }) {
       : `${t.media.title}${t.media.year ? ` (${t.media.year})` : ''}`
     : t.name;
   const pct = t.progress === null ? null : Math.round(t.progress * 1000) / 10;
+
+  // An unanswered confirm goes away by itself.
+  useEffect(() => {
+    if (!confirm || busy) return;
+    const id = setTimeout(() => setConfirm(false), 6_000);
+    return () => clearTimeout(id);
+  }, [confirm, busy]);
 
   async function act(action: TransferAction) {
     setBusy(true);
@@ -266,24 +325,33 @@ function TransferRow({ t }: { t: Transfer }) {
           </IconButton>
         )}
         {confirm ? (
-          <button
-            type="button"
-            autoFocus
-            disabled={busy}
-            onBlur={() => setConfirm(false)}
-            onClick={() => void act('remove')}
-            className="h-8 rounded-lg bg-amber/15 px-2.5 text-xs font-medium text-amber"
-          >
-            {t.status === 'done' ? 'Remove from list' : 'Delete partial file'}
-          </button>
+          <>
+            <button
+              type="button"
+              autoFocus
+              disabled={busy}
+              onClick={() => void act('remove')}
+              className="h-8 rounded-lg bg-amber/15 px-2.5 text-xs font-medium text-amber disabled:opacity-60"
+            >
+              {busy ? 'Deleting…' : t.status === 'done' ? 'Remove from list' : 'Delete download'}
+            </button>
+            <IconButton label="Keep it" disabled={busy} onClick={() => setConfirm(false)}>
+              <X size={15} />
+            </IconButton>
+          </>
         ) : (
-          <IconButton label={t.status === 'done' ? 'Remove from list (the file stays)' : 'Remove and delete the partial file'} disabled={busy} onClick={() => setConfirm(true)}>
+          <IconButton label={removeLabel(t)} disabled={busy} onClick={() => setConfirm(true)}>
             <Trash2 size={15} />
           </IconButton>
         )}
       </div>
     </li>
   );
+}
+
+function removeLabel(t: Transfer): string {
+  if (t.status === 'done') return 'Remove from list (the file stays)';
+  return 'Delete the download: removes it from Gopeed and deletes the partial file';
 }
 
 function IconButton({ label, children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {

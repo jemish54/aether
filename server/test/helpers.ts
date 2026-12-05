@@ -22,6 +22,8 @@ export async function makeApp(
   const dir = dataDir ?? (await mkdtemp(join(tmpdir(), 'aether-test-')));
   const env: Env = { host: '127.0.0.1', port: 0, dataDir: dir, webDir, logLevel: 'silent', version: 'test' };
   const ctx = await createContext(env, envVars);
+  // Sends never reach the network in tests: links are "unknown" unless a test says otherwise.
+  ctx.transfers.links = { check: async () => ({ kind: null, sizeBytes: null, status: null }), resolve: async () => null };
   const app = await buildApp(ctx, { logger: false });
   return {
     app,

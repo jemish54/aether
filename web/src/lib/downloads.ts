@@ -7,7 +7,15 @@ import { setTransfersOpen } from './ui';
 export function downloadBody(media: DownloadMedia, s: Stream): DownloadBody {
   return {
     media,
-    stream: { url: s.url, protocol: s.protocol, headers: s.headers, title: s.title.slice(0, 2000), name: s.name.slice(0, 500) },
+    stream: {
+      url: s.url,
+      protocol: s.protocol,
+      headers: s.headers,
+      title: s.title.slice(0, 2000),
+      name: s.name.slice(0, 500),
+      linkKind: s.linkKind,
+      pageUrl: s.pageUrl,
+    },
   };
 }
 

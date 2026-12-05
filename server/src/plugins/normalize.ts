@@ -121,6 +121,7 @@ export function normalizeStream(raw: unknown, providerKey: string, provider: str
     source,
     languages: languagesOf(item, name, title),
     linkKind: null,
+    pageUrl: null,
   };
 }
 

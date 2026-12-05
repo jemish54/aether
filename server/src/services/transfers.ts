@@ -9,6 +9,7 @@
 import { join } from 'node:path';
 import type {
   DownloadBody,
+  DownloadStream,
   DownloadCreated,
   DownloadMedia,
   DownloadPreview,
@@ -20,6 +21,8 @@ import type {
 } from '@aether/shared';
 import { HttpError } from '../lib/http.js';
 import { readJson, writeJsonAtomic } from '../lib/json-file.js';
+import { checkLink } from '../plugins/link-check.js';
+import { resolvePage } from '../plugins/resolve-page.js';
 import type { GopeedClient, GopeedTask } from './gopeed.js';
 import { buildTarget, inferExt } from './naming.js';
 import type { SiloService } from './silo.js';
@@ -40,6 +43,16 @@ interface Log {
 
 const KEEP_FINISHED_MS = 30 * 24 * 60 * 60_000;
 const MAX_LISTED = 200;
+/** Time a send may spend checking its link, and looking behind a web page for the file. */
+const SEND_CHECK_MS = 8_000;
+const SEND_RESOLVE_MS = 15_000;
+
+/** How a send checks its link; tests swap in fakes. */
+export interface LinkTools {
+  check: typeof checkLink;
+  resolve: typeof resolvePage;
+}
+
 const ACTIVE_ORDER: Record<Transfer['status'], number> = { running: 0, wait: 1, ready: 2, pause: 3, error: 4, done: 5 };
 
 export function toTransfer(task: GopeedTask, tracked?: Tracked): Transfer {
@@ -68,6 +81,7 @@ export class TransferService {
   pollMs = 10_000;
   scanDelayMs = 30_000;
   log: Log = { info() {}, warn() {} };
+  links: LinkTools = { check: checkLink, resolve: resolvePage };
 
   private tracked: Record<string, Tracked> = {};
   private poller: NodeJS.Timeout | null = null;
@@ -141,8 +155,9 @@ export class TransferService {
 
   async create(body: DownloadBody): Promise<DownloadCreated> {
     const { preview: p, titleFolder } = this.plan(body);
+    const url = await this.fileUrl(body.stream);
     const taskId = await this.gopeed.create({
-      url: body.stream.url,
+      url,
       headers: body.stream.protocol === 'torrent' ? undefined : body.stream.headers,
       name: p.keepsOwnName ? undefined : p.filename,
       path: p.directory,
@@ -157,6 +172,35 @@ export class TransferService {
     await this.save();
     this.ensurePolling();
     return { taskId, path: p.path };
+  }
+
+  /**
+   * The URL Gopeed should fetch. A link the inspector already found to be a file goes as is.
+   * Otherwise it is checked: a web page is looked behind for its file, and a send is refused
+   * when none is found, so Gopeed never saves a page as the film. A resolved file link that
+   * has since expired is found again from its page.
+   */
+  private async fileUrl(s: DownloadStream): Promise<string> {
+    if (s.protocol !== 'http') return s.url;
+    if (s.linkKind === 'file' && !s.pageUrl) return s.url;
+    const headers = s.headers ?? {};
+    const r = await this.links.check(s.url, headers, AbortSignal.timeout(SEND_CHECK_MS));
+    if (r.kind === 'file') return s.url;
+    const page = r.kind === 'page' ? s.url : r.kind === 'unreachable' ? s.pageUrl : null;
+    if (!page) return s.url;
+    const file = await this.links.resolve(page, headers, AbortSignal.timeout(SEND_RESOLVE_MS));
+    if (file) {
+      this.log.info({ page, file: file.url }, 'resolved a web page to its file');
+      return file.url;
+    }
+    if (r.kind === 'page') {
+      throw new HttpError(
+        422,
+        'LINK_IS_PAGE',
+        'This link opens a web page, and Aether could not find the file behind it (the site may need a browser). Pick another stream.',
+      );
+    }
+    return s.url;
   }
 
   async list(): Promise<Transfers> {
@@ -181,10 +225,12 @@ export class TransferService {
       this.ensurePolling();
       return;
     }
+    // Removing clears everything Aether and Gopeed hold for the download: the Gopeed task,
+    // its partial file, and Aether's record of it.
     const [task] = await this.gopeed.list([id]);
-    if (!task) throw new HttpError(404, 'NOT_FOUND', 'Transfer not found');
+    if (!task && !this.tracked[id]) throw new HttpError(404, 'NOT_FOUND', 'Transfer not found');
     // A finished file is part of the library now: never delete it from here.
-    await this.gopeed.remove(id, task.status !== 'done');
+    if (task) await this.gopeed.remove(id, task.status !== 'done');
     if (this.tracked[id]) {
       delete this.tracked[id];
       await this.save();

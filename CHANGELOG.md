@@ -13,11 +13,25 @@ All notable changes to this project are documented here. The format follows
   their exact size, and links that turn out to be web pages or dead are marked and skipped by
   Best match and Queue season. Hosts are checked one link at a time and left alone after a 429
   or 403.
+- Web pages behind stream links are looked behind for the file. Many providers (4KHDHub's
+  HubCloud links, for one) hand out a landing page, not a file. While a search runs, and again
+  when a stream is sent, Aether follows redirects, a target carried in the URL (`?link=…`, plain
+  or base64), meta refresh and script redirects, and video or download links in the page. A
+  candidate is accepted only once a 1-byte range request proves it is a video file. Resolved
+  rows show **From page** and use the file's exact size, and a send finds the file again if its
+  link has expired. Pages that need a captcha, a timer or a browser stay marked **Web page**, and
+  sending one is refused with a clear message instead of Gopeed saving the HTML. Links inside a
+  page are never followed to private or local addresses.
+- Transfers: **Clear failed** deletes every failed download at once.
 - First-run setup wizard at `/welcome`: connects TMDB, Gopeed and Silo step by step, tests each
   connection, syncs providers, and can be skipped or run again from Settings.
 
 ### Fixed
 
+- Deleting a download clears everything for it: the Gopeed task, its partial file and Aether's
+  record, also when the task is already gone from Gopeed. The delete confirmation no longer
+  disappears on focus changes (it could vanish before the tap landed on phones). It stays until
+  answered or for six seconds, and has a cancel button.
 - Phones: no page scrolls sideways any more. Settings fields and example paths stay inside their
   cards, and poster labels no longer stretch the home page. Stream rows wrap their badges so
   provider, size and languages stay visible, filters wrap, paths wrap instead of being cut, and

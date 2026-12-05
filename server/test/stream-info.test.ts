@@ -104,6 +104,7 @@ const stream = (id: string, url: string, extra: Partial<Stream> = {}): Stream =>
   source: null,
   languages: [],
   linkKind: null,
+  pageUrl: null,
   ...extra,
 });
 
@@ -111,12 +112,16 @@ test('checkLink tells files, pages, playlists and dead links apart, with exact s
   const { server, base } = await startServer();
   t.after(() => server.close());
   const sig = () => AbortSignal.timeout(2_000);
-  assert.deepEqual(await checkLink(`${base}/file.mkv`, {}, sig()), { kind: 'file', sizeBytes: SIZE, status: 206 });
-  assert.deepEqual(await checkLink(`${base}/noranges.mp4`, {}, sig()), { kind: 'file', sizeBytes: 1234567, status: 200 });
-  assert.deepEqual(await checkLink(`${base}/page`, {}, sig()), { kind: 'page', sizeBytes: null, status: 200 });
-  assert.deepEqual(await checkLink(`${base}/playlist.m3u8`, {}, sig()), { kind: 'playlist', sizeBytes: null, status: 206 });
-  assert.deepEqual(await checkLink(`${base}/gone.mkv`, {}, sig()), { kind: 'unreachable', sizeBytes: null, status: 404 });
-  assert.deepEqual(await checkLink(`${base}/limited.mkv`, {}, sig()), { kind: null, sizeBytes: null, status: 429 });
+  const check = async (path: string) => {
+    const { kind, sizeBytes, status } = await checkLink(`${base}${path}`, {}, sig());
+    return { kind, sizeBytes, status };
+  };
+  assert.deepEqual(await check('/file.mkv'), { kind: 'file', sizeBytes: SIZE, status: 206 });
+  assert.deepEqual(await check('/noranges.mp4'), { kind: 'file', sizeBytes: 1234567, status: 200 });
+  assert.deepEqual(await check('/page'), { kind: 'page', sizeBytes: null, status: 200 });
+  assert.deepEqual(await check('/playlist.m3u8'), { kind: 'playlist', sizeBytes: null, status: 206 });
+  assert.deepEqual(await check('/gone.mkv'), { kind: 'unreachable', sizeBytes: null, status: 404 });
+  assert.deepEqual(await check('/limited.mkv'), { kind: null, sizeBytes: null, status: 429 });
   assert.equal((await checkLink('http://127.0.0.1:1/x.mkv', {}, sig())).kind, 'unreachable');
 });
 
