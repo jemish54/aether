@@ -17,6 +17,8 @@ All notable changes to this project are documented here. The format follows
   (loaded through `FILE__SECRET_KEY`) and the `movies/` and `series/` folders. Gopeed runs
   without credentials on the compose network, with its UI bound to `127.0.0.1`; all variables in
   `.env.example` are now optional overrides.
+- Silo gets a 2-minute stop grace period for its bundled PostgreSQL, and its Jellyfin port can be
+  changed with `SILO_JF_PORT` when a real Jellyfin already uses 8096.
 - Existing installs keep working: a config saved before the wizard existed counts as set up.
 - The TMDB cache is also capped at 16 MB of response text, not only at 500 responses. The
   "In Silo" index logs a warning when a library outgrows its 50,000-title limit.

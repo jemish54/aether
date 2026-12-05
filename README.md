@@ -60,6 +60,21 @@ Every step can be skipped and finished later in **Settings**, which also has **R
 > Back up Silo's secret key along with `./silo`: Silo can't decrypt its stored credentials without it.
 > `docker compose cp silo:/secrets/secret_key ./silo-secret-key && chmod 600 ./silo-secret-key`
 
+## Updating
+
+Every push to `main` publishes `ghcr.io/jemish54/aether:latest`. To update the whole stack:
+
+```sh
+cd aether
+docker compose pull        # new Aether, Gopeed and Silo images
+docker compose up -d       # recreates only the containers whose image changed
+docker image prune -f      # optional: remove the old images
+```
+
+Settings, providers and tracked downloads live in the `aether-data` volume, and Silo's library and key in `./silo` and the `silo-secret` volume, so they survive updates. When a release changes `docker-compose.yml`, download it again before `pull` (check [CHANGELOG.md](CHANGELOG.md)).
+
+To pin a version instead of following `latest`, use the image tag of a commit, such as `ghcr.io/jemish54/aether:sha-6544e97`.
+
 ## Library layout
 
 Silo identifies titles from folder names, so Aether writes exactly this layout:

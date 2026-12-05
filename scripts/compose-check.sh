@@ -29,7 +29,7 @@ cp "$ROOT/docker-compose.yml" "$WORK/"
 
 # 1. No configuration needed.
 (
-  for v in MEDIA_DIR AETHER_PORT SILO_PORT GOPEED_PORT TMDB_API_KEY SILO_API_KEY GOPEED_API_TOKEN \
+  for v in MEDIA_DIR AETHER_PORT SILO_PORT SILO_JF_PORT GOPEED_PORT TMDB_API_KEY SILO_API_KEY GOPEED_API_TOKEN \
     GOPEED_USERNAME GOPEED_PASSWORD LOG_LEVEL; do unset "$v"; done
   cd "$WORK" && dc config -q
 ) || fail "compose config needs variables"

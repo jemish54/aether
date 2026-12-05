@@ -82,9 +82,13 @@ services:
     image: ghcr.io/silo-server/silo-server:latest
     container_name: silo
     restart: unless-stopped
+    # Silo bundles PostgreSQL: give it time to shut down cleanly (Silo's own compose uses 2m).
+    stop_grace_period: 2m
     ports:
       - "${SILO_PORT:-8090}:8080"   # native API and web UI
-      - "8096:8096"                 # Jellyfin-compatible API (clients and Aether's badges)
+      # Jellyfin-compatible API for Jellyfin clients. Aether uses it over the compose network,
+      # so change SILO_JF_PORT freely if a real Jellyfin already uses 8096 on this host.
+      - "${SILO_JF_PORT:-8096}:8096"
     environment:
       # Loaded by the image's init as root from a root-owned file outside /config.
       FILE__SECRET_KEY: /secrets/secret_key
