@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Text cut to fit is never lost: release names, titles, file names, save paths, source
+  addresses and source errors get a **more** control when they don't fit. It unfolds the full
+  text in place, wrapped, with Copy (where the browser blocks the clipboard, Copy selects the
+  text and says which keys copy it). File names and paths are cut in the middle so the
+  extension or last folder stays visible. In the stream list, `o` unfolds the focused row.
 - **Stremio addons as provider sources**, next to Nuvio repositories. Paste any addon manifest
   URL, or a `stremio://` install link, where repositories are added. Aether reads the manifest to
   tell the kinds apart. Addons are asked by IMDb id (from TMDB) or TMDB id, and their torrents

@@ -8,6 +8,7 @@ import { send } from '../lib/api';
 import { downloadBody, sendToGopeed } from '../lib/downloads';
 import { useStreams, type StreamRun } from '../lib/streams';
 import { Chip } from './Chip';
+import { FullText } from './FullText';
 
 type Filter = 'all' | '4K' | '1080p' | '720p' | 'http' | 'hls' | 'torrent';
 type Sort = 'best' | 'quality' | 'size';
@@ -39,6 +40,15 @@ export function StreamPanel({ media, heading }: { media: DownloadMedia | null; h
   const [sort, setSort] = useState<Sort>('best');
   const [focused, setFocused] = useState<string | null>(null);
   const [sent, setSent] = useState<Record<string, 'sending' | 'sent'>>({});
+  // Rows whose release name is unfolded in full (click "more", or `o` on the focused row).
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
+  const setUnfoldedRow = (id: string, open: boolean) =>
+    setUnfolded((prev) => {
+      const next = new Set(prev);
+      if (open) next.add(id);
+      else next.delete(id);
+      return next;
+    });
   const list = useRef<HTMLDivElement>(null);
   const mediaKey = media ? `${media.type}:${media.tmdbId}:${media.season}:${media.episode}` : '';
 
@@ -46,6 +56,7 @@ export function StreamPanel({ media, heading }: { media: DownloadMedia | null; h
   useEffect(() => {
     setFocused(null);
     setSent({});
+    setUnfolded(new Set());
   }, [mediaKey]);
 
   const best = useMemo(() => pickBest(run.streams), [run.streams]);
@@ -81,7 +92,8 @@ export function StreamPanel({ media, heading }: { media: DownloadMedia | null; h
     });
   }
 
-  // j/k move, Enter sends the focused row, Shift+Enter sends best. Scoped to the panel.
+  // j/k move, o shows the focused row's full release name, Enter sends it, Shift+Enter sends
+  // best. Scoped to the panel.
   function onKeyDown(e: React.KeyboardEvent) {
     const t = e.target as HTMLElement;
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName) || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -93,6 +105,9 @@ export function StreamPanel({ media, heading }: { media: DownloadMedia | null; h
         setFocused(next.id);
         list.current?.querySelector(`[data-id="${next.id}"]`)?.scrollIntoView({ block: 'nearest' });
       }
+    } else if (e.key === 'o' && selected) {
+      e.preventDefault();
+      setUnfoldedRow(selected.id, !unfolded.has(selected.id));
     } else if (e.key === 'Enter' && t.tagName !== 'BUTTON' && t.tagName !== 'A') {
       e.preventDefault();
       void sendStream(e.shiftKey ? best : selected);
@@ -109,7 +124,9 @@ export function StreamPanel({ media, heading }: { media: DownloadMedia | null; h
     >
       <div className="flex flex-col gap-3.5 border-b border-hairline px-4 pt-[18px] pb-3.5 sm:px-5">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h2 className="min-w-0 truncate text-lg font-semibold tracking-tight">{heading}</h2>
+          <h2 className="min-w-0 max-w-full text-lg font-semibold tracking-tight">
+            <FullText text={heading} label="title" />
+          </h2>
           {media && <RunStatus run={run} onRetry={() => setNonce((n) => n + 1)} />}
         </div>
         {media && <Progress run={run} />}
@@ -163,6 +180,8 @@ export function StreamPanel({ media, heading }: { media: DownloadMedia | null; h
           bestId={best?.id ?? null}
           selectedId={selected?.id ?? null}
           sent={sent}
+          unfolded={unfolded}
+          onUnfold={setUnfoldedRow}
           onFocus={setFocused}
           onSend={(s) => void sendStream(s)}
           onRetry={() => setNonce((n) => n + 1)}
@@ -174,15 +193,16 @@ export function StreamPanel({ media, heading }: { media: DownloadMedia | null; h
         <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-3 rounded-b-2xl border-t border-hairline bg-sunken/95 px-4 py-3.5 backdrop-blur sm:static sm:px-5">
           <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-0.5">
             <span className="text-xs text-muted">{selected && selected !== best ? 'Selected stream saves to' : 'Saves to'}</span>
-            <span className="font-mono text-xs text-silver [overflow-wrap:anywhere] sm:truncate" title={preview.data?.path}>
-              {preview.data ? (
-                <>
-                  {preview.data.directory}/<span className="text-ink">{preview.data.filename || '<torrent files>'}</span>
-                </>
-              ) : (
-                '—'
-              )}
-            </span>
+            {preview.data ? (
+              <FullText
+                text={`${preview.data.directory}/${preview.data.filename || '<torrent files>'}`}
+                cut="middle"
+                label="save path"
+                className="font-mono text-xs text-silver"
+              />
+            ) : (
+              <span className="font-mono text-xs text-silver">—</span>
+            )}
           </div>
           <button
             type="button"
@@ -268,6 +288,8 @@ function Body(props: {
   bestId: string | null;
   selectedId: string | null;
   sent: Record<string, 'sending' | 'sent'>;
+  unfolded: ReadonlySet<string>;
+  onUnfold: (id: string, open: boolean) => void;
   onFocus: (id: string) => void;
   onSend: (s: Stream) => void;
   onRetry: () => void;
@@ -304,6 +326,8 @@ function Body(props: {
           best={s.id === props.bestId}
           selected={s.id === props.selectedId}
           state={props.sent[s.id]}
+          unfolded={props.unfolded.has(s.id)}
+          onUnfold={(open) => props.onUnfold(s.id, open)}
           onFocus={() => props.onFocus(s.id)}
           onSend={() => props.onSend(s)}
         />
@@ -312,11 +336,13 @@ function Body(props: {
   );
 }
 
-function StreamRow({ s, best, selected, state, onFocus, onSend }: {
+function StreamRow({ s, best, selected, state, unfolded, onUnfold, onFocus, onSend }: {
   s: Stream;
   best: boolean;
   selected: boolean;
   state?: 'sending' | 'sent';
+  unfolded: boolean;
+  onUnfold: (open: boolean) => void;
   onFocus: () => void;
   onSend: () => void;
 }) {
@@ -326,7 +352,7 @@ function StreamRow({ s, best, selected, state, onFocus, onSend }: {
     <li
       data-id={s.id}
       onClick={onFocus}
-      className={`relative flex min-h-[76px] shrink-0 animate-fade-in cursor-default items-center gap-3 border-b border-hairline px-4 py-3 transition-colors last:border-b-0 sm:h-[76px] sm:px-5 sm:py-0 ${
+      className={`relative flex min-h-[76px] shrink-0 animate-fade-in cursor-default items-center gap-3 border-b border-hairline px-4 py-3 transition-colors last:border-b-0 sm:px-5 ${
         selected ? 'bg-white/[0.035] before:absolute before:inset-y-3 before:left-0 before:w-0.5 before:rounded-full before:bg-accent' : 'hover:bg-[#151823]'
       }`}
     >
@@ -375,9 +401,17 @@ function StreamRow({ s, best, selected, state, onFocus, onSend }: {
             </span>
           )}
         </div>
-        <span className="truncate font-mono text-xs text-muted" title={s.title}>
-          {s.title || s.name}
-        </span>
+        <FullText
+          text={s.title || s.name}
+          cut="middle"
+          label="release name"
+          open={unfolded}
+          onOpenChange={(open) => {
+            onFocus();
+            onUnfold(open);
+          }}
+          className="font-mono text-xs text-muted"
+        />
       </div>
       <button
         type="button"

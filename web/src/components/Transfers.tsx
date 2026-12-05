@@ -8,6 +8,7 @@ import { bytes, duration, episodeCode } from '../lib/format';
 import { toast } from '../lib/toast';
 import { isTyping, setTransfersOpen, useTransfersOpen } from '../lib/ui';
 import { Chip } from './Chip';
+import { FullText } from './FullText';
 
 const isActive = (t: Transfer) => t.status !== 'done';
 
@@ -288,8 +289,8 @@ function TransferRow({ t }: { t: Transfer }) {
     <li className="flex flex-col gap-2.5 rounded-xl bg-sunken p-3.5 hairline">
       <div className="flex items-start gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <span className="truncate font-medium" title={title}>{title}</span>
-          <span className="truncate font-mono text-[11px] text-muted" title={t.path}>{t.media ? t.name : t.path}</span>
+          <FullText text={title} label="title" className="font-medium" />
+          <FullText text={t.media ? t.name : t.path} cut="middle" label={t.media ? 'file name' : 'path'} className="font-mono text-[11px] text-muted" />
         </div>
         {statusChip(t)}
       </div>

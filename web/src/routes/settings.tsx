@@ -5,6 +5,7 @@ import { LoaderCircle, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import type { ConnectionTest, PluginsState, RefreshResult, ServiceName, Settings, SettingsPatch } from '@aether/shared';
 import { MASK_CHAR } from '@aether/shared';
 import { Chip } from '../components/Chip';
+import { FullText } from '../components/FullText';
 import { ConnectionChecks } from '../components/ConnectionChecks';
 import { Switch } from '../components/Switch';
 import { ApiRequestError, pluginsQuery, send, settingsQuery } from '../lib/api';
@@ -344,7 +345,12 @@ function Providers() {
                 {r.error ? <Chip variant="amber">error</Chip> : r.kind === 'nuvio' && <Chip variant="muted">{r.providerCount} providers</Chip>}
               </span>
               {/* Addon URLs can hold API keys (debrid, say): the path is shown redacted. */}
-              <span className="truncate font-mono text-[11px] text-muted" title={r.error ?? redactUrl(r.url)}>{r.error ?? redactUrl(r.url)}</span>
+              <FullText
+                text={r.error ?? redactUrl(r.url)}
+                cut={r.error ? 'end' : 'middle'}
+                label={r.error ? 'error' : 'address'}
+                className={`font-mono text-[11px] ${r.error ? 'text-amber' : 'text-muted'}`}
+              />
             </div>
             {(() => {
               const own = (data?.providers ?? []).filter((p) => p.repoUrl === r.url);

@@ -17,6 +17,7 @@ import type { ConnectionTest, ServiceName, Settings, SettingsPatch } from '@aeth
 import { ConnectionChecks } from '../components/ConnectionChecks';
 import { redactUrl } from '../lib/format';
 import { Field } from '../components/Field';
+import { FullText } from '../components/FullText';
 import { LogoMark } from '../components/Logo';
 import { OrbitArt } from '../components/Orbit';
 import { Switch } from '../components/Switch';
@@ -466,9 +467,12 @@ function ProvidersStep({ onBack, onDone }: { onBack: () => void; onDone: () => v
           <div key={r.url} className="flex items-center gap-3 rounded-xl bg-sunken px-4 py-3 hairline">
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="font-medium">{r.name || 'Provider repository'}</span>
-              <span className="truncate font-mono text-[11px] text-muted" title={r.error ?? redactUrl(r.url)}>
-                {r.error ?? redactUrl(r.url)}
-              </span>
+              <FullText
+                text={r.error ?? redactUrl(r.url)}
+                cut={r.error ? 'end' : 'middle'}
+                label={r.error ? 'error' : 'address'}
+                className={`font-mono text-[11px] ${r.error ? 'text-amber' : 'text-muted'}`}
+              />
             </div>
             <span className={`shrink-0 font-mono text-xs ${r.error ? 'text-amber' : 'text-silver'}`}>
               {r.error ? 'error' : r.kind === 'stremio' ? 'Stremio addon' : `${r.providerCount} providers`}
