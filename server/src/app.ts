@@ -3,8 +3,9 @@ import Fastify, { LogController, type FastifyError, type FastifyInstance } from 
 import fastifyStatic from '@fastify/static';
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
 import type { ApiError } from '@aether/shared';
-import type { Env } from './env.js';
+import type { AppContext } from './context.js';
 import { healthRoutes } from './routes/health.js';
+import { settingsRoutes } from './routes/settings.js';
 
 export type App = FastifyInstance;
 
@@ -12,7 +13,8 @@ function errorBody(code: string, message: string): ApiError {
   return { error: { code, message } };
 }
 
-export async function buildApp(env: Env, opts: { logger?: boolean } = {}): Promise<App> {
+export async function buildApp(ctx: AppContext, opts: { logger?: boolean } = {}): Promise<App> {
+  const { env } = ctx;
   const app = Fastify({
     logger:
       opts.logger === false
@@ -24,6 +26,8 @@ export async function buildApp(env: Env, opts: { logger?: boolean } = {}): Promi
     // Per-request logs are noise for a single-user app; errors are still logged.
     logController: new LogController({ disableRequestLogging: true }),
     trustProxy: true,
+    // Reject unknown keys instead of silently dropping them, so a typo never "saves" nothing.
+    ajv: { customOptions: { removeAdditional: false } },
   }).withTypeProvider<TypeBoxTypeProvider>();
 
   app.setErrorHandler((err: FastifyError, req, reply) => {
@@ -38,6 +42,7 @@ export async function buildApp(env: Env, opts: { logger?: boolean } = {}): Promi
   });
 
   await app.register(healthRoutes, { prefix: '/api', version: env.version });
+  await app.register(settingsRoutes, { prefix: '/api', ctx });
 
   if (env.webDir) {
     await app.register(fastifyStatic, {

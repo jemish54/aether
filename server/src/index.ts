@@ -1,11 +1,13 @@
 import { mkdir } from 'node:fs/promises';
 import { buildApp } from './app.js';
+import { createContext } from './context.js';
 import { loadEnv } from './env.js';
 
 const env = loadEnv();
 await mkdir(env.dataDir, { recursive: true });
 
-const app = await buildApp(env);
+const ctx = await createContext(env);
+const app = await buildApp(ctx);
 if (!env.webDir) app.log.warn('Web UI build not found; serving the API only');
 
 let closing = false;
