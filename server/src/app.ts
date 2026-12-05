@@ -5,6 +5,7 @@ import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
 import type { ApiError } from '@aether/shared';
 import type { AppContext } from './context.js';
 import { healthRoutes } from './routes/health.js';
+import { pluginRoutes } from './routes/plugins.js';
 import { settingsRoutes } from './routes/settings.js';
 
 export type App = FastifyInstance;
@@ -41,8 +42,9 @@ export async function buildApp(ctx: AppContext, opts: { logger?: boolean } = {})
       .send(errorBody(err.code ?? 'INTERNAL', status >= 500 ? 'Internal server error' : err.message));
   });
 
-  await app.register(healthRoutes, { prefix: '/api', version: env.version });
+  await app.register(healthRoutes, { prefix: '/api', version: env.version, providerCounts: () => ctx.plugins.counts() });
   await app.register(settingsRoutes, { prefix: '/api', ctx });
+  await app.register(pluginRoutes, { prefix: '/api', ctx });
 
   if (env.webDir) {
     await app.register(fastifyStatic, {

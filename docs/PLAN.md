@@ -165,6 +165,7 @@ The engine reproduces the contract of the official Nuvio app ([tapframe/NuvioMob
 | Errors | Caught and logged; returns `[]` | Caught, sent as `provider:error`, run continues |
 
 - No `process`, `fs`, or host `require`. String code generation is disabled in the context.
+- Synchronous work (loading the script, the sync part of `getStreams`) has a 500 ms budget: a sync loop blocks the event loop, so it must stay far below the async timeout. Ending a run aborts its `fetch`/`axios` requests and clears its timers.
 - `node:vm` is not a security boundary. Providers come only from manifests the owner adds; the README says so.
 - `onSettings()` layouts are out of scope for v1. Settings are stored and injected, edited as JSON per provider.
 

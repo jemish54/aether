@@ -1,0 +1,123 @@
+import { Type, type Static } from 'typebox';
+
+export const MediaTypeSchema = Type.Union([Type.Literal('movie'), Type.Literal('tv')]);
+export type MediaType = Static<typeof MediaTypeSchema>;
+
+export const ProviderInfoSchema = Type.Object({
+  /** `<manifest url lowercased>:<id>`, the same key the Nuvio app uses. */
+  key: Type.String(),
+  id: Type.String(),
+  name: Type.String(),
+  version: Type.String(),
+  description: Type.String(),
+  logo: Type.String(),
+  repoUrl: Type.String(),
+  supportedTypes: Type.Array(Type.String()),
+  formats: Type.Array(Type.String()),
+  enabled: Type.Boolean(),
+  hasSettings: Type.Boolean(),
+  settings: Type.Record(Type.String(), Type.Unknown()),
+  /** Script downloaded and compiled cleanly. */
+  ready: Type.Boolean(),
+  error: Type.Optional(Type.String()),
+});
+export type ProviderInfo = Static<typeof ProviderInfoSchema>;
+
+export const RepoInfoSchema = Type.Object({
+  url: Type.String(),
+  name: Type.String(),
+  version: Type.String(),
+  providerCount: Type.Integer(),
+  fetchedAt: Type.Union([Type.String(), Type.Null()]),
+  error: Type.Optional(Type.String()),
+});
+export type RepoInfo = Static<typeof RepoInfoSchema>;
+
+export const PluginsStateSchema = Type.Object({
+  repos: Type.Array(RepoInfoSchema),
+  providers: Type.Array(ProviderInfoSchema),
+  syncing: Type.Boolean(),
+});
+export type PluginsState = Static<typeof PluginsStateSchema>;
+
+export const RefreshResultSchema = Type.Object({
+  durationMs: Type.Integer(),
+  repos: Type.Array(
+    Type.Object({ url: Type.String(), ok: Type.Boolean(), providers: Type.Integer(), error: Type.Optional(Type.String()) }),
+  ),
+  providers: Type.Object({
+    total: Type.Integer(),
+    ready: Type.Integer(),
+    enabled: Type.Integer(),
+    failed: Type.Array(Type.Object({ key: Type.String(), name: Type.String(), error: Type.String() })),
+  }),
+});
+export type RefreshResult = Static<typeof RefreshResultSchema>;
+
+export const Resolutions = ['4K', '1080p', '720p', '480p', 'CAM', 'Unknown'] as const;
+export type Resolution = (typeof Resolutions)[number];
+export type Protocol = 'http' | 'hls' | 'torrent' | 'dash';
+
+/** One normalized stream, whatever shape the provider returned. */
+export interface Stream {
+  id: string;
+  providerKey: string;
+  provider: string;
+  name: string;
+  title: string;
+  url: string;
+  resolution: Resolution;
+  protocol: Protocol;
+  sizeBytes: number | null;
+  size: string | null;
+  seeders: number | null;
+  headers: Record<string, string>;
+  codec: string | null;
+  hdr: string | null;
+  source: string | null;
+  language: string | null;
+}
+
+export const StreamQuerySchema = Type.Object({
+  tmdbId: Type.String({ pattern: '^[0-9]{1,10}$' }),
+  type: MediaTypeSchema,
+  season: Type.Optional(Type.Integer({ minimum: 0, maximum: 500 })),
+  episode: Type.Optional(Type.Integer({ minimum: 0, maximum: 5000 })),
+});
+export type StreamQuery = Static<typeof StreamQuerySchema>;
+
+/** Server-sent events emitted by GET /api/streams, in order: start, provider:* …, done. */
+export interface StreamEvents {
+  start: { providers: { key: string; name: string }[]; timeoutMs: number };
+  'provider:result': { key: string; name: string; ms: number; streams: Stream[] };
+  'provider:error': { key: string; name: string; ms: number; error: string };
+  'provider:timeout': { key: string; name: string; ms: number };
+  done: { total: number; durationMs: number; answered: number; failed: number; timedOut: number };
+}
+
+const RESOLUTION_RANK: Record<Resolution, number> = { '4K': 5, '1080p': 4, '720p': 3, '480p': 2, Unknown: 1, CAM: 0 };
+const PROTOCOL_RANK: Record<Protocol, number> = { http: 3, hls: 2, torrent: 1, dash: 0 };
+
+export function resolutionRank(r: Resolution): number {
+  return RESOLUTION_RANK[r];
+}
+
+/** Quality order: resolution first, then the bigger file (higher bitrate). */
+export function compareByQuality(a: Stream, b: Stream): number {
+  return RESOLUTION_RANK[b.resolution] - RESOLUTION_RANK[a.resolution] || (b.sizeBytes ?? 0) - (a.sizeBytes ?? 0);
+}
+
+/** "Best match": direct HTTP > HLS > torrent, then quality. CAM only when nothing else exists. */
+export function compareByBest(a: Stream, b: Stream): number {
+  const cam = Number(a.resolution === 'CAM') - Number(b.resolution === 'CAM');
+  return cam || PROTOCOL_RANK[b.protocol] - PROTOCOL_RANK[a.protocol] || compareByQuality(a, b);
+}
+
+/** Gopeed downloads these protocols; DASH manifests are shown but cannot be sent. */
+export function isSendable(s: Stream): boolean {
+  return s.protocol !== 'dash';
+}
+
+export function pickBest(streams: readonly Stream[]): Stream | null {
+  return [...streams].filter(isSendable).sort(compareByBest)[0] ?? null;
+}

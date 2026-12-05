@@ -1,0 +1,328 @@
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type vm from 'node:vm';
+import Value from 'typebox/value';
+import { Type, type Static } from 'typebox';
+import type { MediaType, PluginsState, ProviderInfo, RefreshResult, RepoInfo } from '@aether/shared';
+import type { ConfigStore } from '../config/store.js';
+import { safeUrl } from '../lib/http.js';
+import { compileProvider } from './sandbox.js';
+
+/** Manifest format shared with the Nuvio app (PluginManifestParser.kt). */
+const ScraperEntrySchema = Type.Object({
+  id: Type.String({ minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._-]+$' }),
+  name: Type.String({ minLength: 1 }),
+  filename: Type.String({ minLength: 1 }),
+  version: Type.Optional(Type.String()),
+  description: Type.Optional(Type.String()),
+  logo: Type.Optional(Type.String()),
+  supportedTypes: Type.Optional(Type.Array(Type.String())),
+  formats: Type.Optional(Type.Union([Type.Array(Type.String()), Type.Null()])),
+  enabled: Type.Optional(Type.Boolean()),
+  hasSettings: Type.Optional(Type.Boolean()),
+});
+type ScraperEntry = Static<typeof ScraperEntrySchema>;
+
+const ManifestSchema = Type.Object({
+  name: Type.String({ minLength: 1 }),
+  version: Type.String(),
+  scrapers: Type.Array(Type.Unknown(), { minItems: 1 }),
+});
+
+interface RepoRecord {
+  url: string;
+  name: string;
+  version: string;
+  fetchedAt: string | null;
+  error?: string;
+  scrapers: ScraperEntry[];
+  /** Version of each script on disk, by scraper id. */
+  scriptVersions: Record<string, string>;
+  scriptErrors: Record<string, string>;
+}
+
+interface IndexFile {
+  version: 1;
+  repos: Record<string, RepoRecord>;
+}
+
+export interface RunnableProvider {
+  key: string;
+  id: string;
+  name: string;
+  settings: Record<string, unknown>;
+  script: vm.Script;
+}
+
+const MAX_SCRIPT_BYTES = 2 * 1024 * 1024;
+const FETCH_TIMEOUT = 15_000;
+const DOWNLOAD_CONCURRENCY = 6;
+
+export const providerKey = (repoUrl: string, id: string): string => `${repoUrl.toLowerCase()}:${id}`;
+const repoHash = (repoUrl: string): string => createHash('sha1').update(repoUrl.toLowerCase()).digest('hex').slice(0, 12);
+
+/** Nuvio rule: base = manifest URL minus query and `/manifest.json`; absolute filenames win. */
+export function scriptUrl(manifestUrl: string, filename: string): string {
+  if (/^https?:\/\//i.test(filename)) return filename;
+  const base = manifestUrl.split('?')[0]!.replace(/\/[^/]*\.json$/i, '');
+  return `${base}/${filename.replace(/^\/+/, '')}`;
+}
+
+async function fetchText(url: string, maxBytes: number): Promise<string> {
+  const res = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT), redirect: 'follow' });
+  if (!res.ok) throw new Error(`HTTP ${res.status} for ${safeUrl(url)}`);
+  const len = Number(res.headers.get('content-length') ?? 0);
+  if (len > maxBytes) throw new Error(`${safeUrl(url)} is larger than ${maxBytes} bytes`);
+  const text = await res.text();
+  if (text.length > maxBytes) throw new Error(`${safeUrl(url)} is larger than ${maxBytes} bytes`);
+  return text;
+}
+
+async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i] as T);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
+/**
+ * Owns provider repositories: manifests, cached scripts on disk, and compiled scripts in memory.
+ * Scripts are compiled lazily, on a provider's first run, and kept for reuse.
+ */
+export class PluginRegistry {
+  private index: IndexFile = { version: 1, repos: {} };
+  private compiled = new Map<string, vm.Script>();
+  private syncing: Promise<RefreshResult> | null = null;
+
+  private constructor(
+    private readonly dir: string,
+    private readonly config: ConfigStore,
+  ) {}
+
+  static async open(dataDir: string, config: ConfigStore): Promise<PluginRegistry> {
+    const reg = new PluginRegistry(join(dataDir, 'providers'), config);
+    try {
+      const raw = JSON.parse(await readFile(join(reg.dir, 'index.json'), 'utf8')) as IndexFile;
+      if (raw?.version === 1 && raw.repos && typeof raw.repos === 'object') reg.index = raw;
+    } catch {
+      // First run, or a damaged index: the next sync rebuilds it.
+    }
+    return reg;
+  }
+
+  get isSyncing(): boolean {
+    return this.syncing !== null;
+  }
+
+  /** True when no configured repo has ever been fetched. */
+  get needsInitialSync(): boolean {
+    return this.config.settings.manifestUrls.some((u) => !this.index.repos[u]?.fetchedAt);
+  }
+
+  private scriptPath(repoUrl: string, id: string): string {
+    return join(this.dir, repoHash(repoUrl), `${id}.js`);
+  }
+
+  private isEnabled(repoUrl: string, s: ScraperEntry): boolean {
+    return this.config.providers[providerKey(repoUrl, s.id)]?.enabled ?? s.enabled ?? true;
+  }
+
+  private activeRepos(): RepoRecord[] {
+    return this.config.settings.manifestUrls.map((u) => this.index.repos[u]).filter((r): r is RepoRecord => !!r);
+  }
+
+  state(): PluginsState {
+    const repos: RepoInfo[] = this.config.settings.manifestUrls.map((url) => {
+      const r = this.index.repos[url];
+      return {
+        url,
+        name: r?.name ?? '',
+        version: r?.version ?? '',
+        providerCount: r?.scrapers.length ?? 0,
+        fetchedAt: r?.fetchedAt ?? null,
+        ...(r?.error ? { error: r.error } : {}),
+      };
+    });
+    const providers: ProviderInfo[] = this.activeRepos().flatMap((r) =>
+      r.scrapers.map((s) => {
+        const key = providerKey(r.url, s.id);
+        const error = r.scriptErrors[s.id];
+        return {
+          key,
+          id: s.id,
+          name: s.name,
+          version: s.version ?? '',
+          description: s.description ?? '',
+          logo: s.logo ?? '',
+          repoUrl: r.url,
+          supportedTypes: s.supportedTypes ?? ['movie', 'tv'],
+          formats: s.formats ?? [],
+          enabled: this.isEnabled(r.url, s),
+          hasSettings: s.hasSettings ?? false,
+          settings: this.config.providers[key]?.settings ?? {},
+          ready: !error && r.scriptVersions[s.id] !== undefined,
+          ...(error ? { error } : {}),
+        };
+      }),
+    );
+    return { repos, providers, syncing: this.isSyncing };
+  }
+
+  counts(): { total: number; enabled: number } {
+    const providers = this.state().providers;
+    return { total: providers.length, enabled: providers.filter((p) => p.enabled && p.ready).length };
+  }
+
+  /** Fetches every configured manifest and downloads changed scripts (all of them when `force`). */
+  sync(opts: { force?: boolean; only?: string } = {}): Promise<RefreshResult> {
+    if (this.syncing) return this.syncing;
+    this.syncing = this.doSync(opts).finally(() => {
+      this.syncing = null;
+    });
+    return this.syncing;
+  }
+
+  private async doSync({ force = false, only }: { force?: boolean; only?: string }): Promise<RefreshResult> {
+    const started = performance.now();
+    const urls = this.config.settings.manifestUrls.filter((u) => !only || u === only);
+    const repoResults: RefreshResult['repos'] = [];
+
+    for (const url of urls) {
+      const prev = this.index.repos[url];
+      try {
+        const manifest = JSON.parse(await fetchText(url, 1024 * 1024)) as unknown;
+        if (!Value.Check(ManifestSchema, manifest)) throw new Error('not a Nuvio manifest (needs name, version, scrapers)');
+        const scrapers = manifest.scrapers.filter((s): s is ScraperEntry => Value.Check(ScraperEntrySchema, s));
+        const record: RepoRecord = {
+          url,
+          name: manifest.name,
+          version: manifest.version,
+          fetchedAt: new Date().toISOString(),
+          scrapers,
+          scriptVersions: { ...prev?.scriptVersions },
+          scriptErrors: {},
+        };
+        await this.downloadScripts(record, force);
+        // Forget scripts for scrapers the manifest no longer lists.
+        for (const id of Object.keys(record.scriptVersions)) {
+          if (!scrapers.some((s) => s.id === id)) delete record.scriptVersions[id];
+        }
+        this.index.repos[url] = record;
+        repoResults.push({ url, ok: true, providers: scrapers.length });
+      } catch (err) {
+        const error = err instanceof SyntaxError ? 'manifest is not valid JSON' : (err as Error).message;
+        this.index.repos[url] = {
+          ...(prev ?? { url, name: '', version: '', scrapers: [], scriptVersions: {}, scriptErrors: {} }),
+          fetchedAt: prev?.fetchedAt ?? null,
+          error,
+        };
+        repoResults.push({ url, ok: false, providers: prev?.scrapers.length ?? 0, error });
+      }
+    }
+
+    await this.prune();
+
+    const state = this.state();
+    return {
+      durationMs: Math.round(performance.now() - started),
+      repos: repoResults,
+      providers: {
+        total: state.providers.length,
+        ready: state.providers.filter((p) => p.ready).length,
+        enabled: state.providers.filter((p) => p.enabled && p.ready).length,
+        failed: state.providers.filter((p) => p.error).map((p) => ({ key: p.key, name: p.name, error: p.error ?? '' })),
+      },
+    };
+  }
+
+  private async downloadScripts(record: RepoRecord, force: boolean): Promise<void> {
+    await mkdir(join(this.dir, repoHash(record.url)), { recursive: true });
+    await mapLimit(record.scrapers, DOWNLOAD_CONCURRENCY, async (s) => {
+      const version = s.version ?? '';
+      const path = this.scriptPath(record.url, s.id);
+      const key = providerKey(record.url, s.id);
+      const upToDate = !force && record.scriptVersions[s.id] === version && (await readFile(path, 'utf8').then(() => true, () => false));
+      if (upToDate) return;
+      try {
+        const code = await fetchText(scriptUrl(record.url, s.filename), MAX_SCRIPT_BYTES);
+        compileProvider(code, `${s.id}.js`); // reject syntax errors before caching
+        const tmp = `${path}.tmp`;
+        await writeFile(tmp, code);
+        await rename(tmp, path);
+        record.scriptVersions[s.id] = version;
+        this.compiled.delete(key);
+      } catch (err) {
+        record.scriptErrors[s.id] = err instanceof SyntaxError ? `syntax error: ${err.message}` : (err as Error).message;
+      }
+    });
+  }
+
+  /** Removes repos that are no longer configured, with their cached scripts. */
+  async prune(): Promise<void> {
+    for (const url of Object.keys(this.index.repos)) {
+      if (!this.config.settings.manifestUrls.includes(url)) await this.forgetRepo(url);
+    }
+    await this.saveIndex();
+  }
+
+  private async forgetRepo(url: string): Promise<void> {
+    delete this.index.repos[url];
+    for (const key of this.compiled.keys()) if (key.startsWith(`${url.toLowerCase()}:`)) this.compiled.delete(key);
+    await rm(join(this.dir, repoHash(url)), { recursive: true, force: true });
+  }
+
+  private async saveIndex(): Promise<void> {
+    await mkdir(this.dir, { recursive: true });
+    const tmp = join(this.dir, 'index.json.tmp');
+    await writeFile(tmp, JSON.stringify(this.index));
+    await rename(tmp, join(this.dir, 'index.json'));
+  }
+
+  async setEnabled(key: string, enabled: boolean): Promise<boolean> {
+    if (!this.state().providers.some((p) => p.key === key)) return false;
+    await this.config.updateProviders((p) => {
+      p[key] = { ...p[key], enabled };
+    });
+    return true;
+  }
+
+  async setProviderSettings(key: string, settings: Record<string, unknown>): Promise<boolean> {
+    const provider = this.state().providers.find((p) => p.key === key);
+    if (!provider) return false;
+    await this.config.updateProviders((p) => {
+      p[key] = { enabled: p[key]?.enabled ?? provider.enabled, settings };
+    });
+    return true;
+  }
+
+  /** Enabled, ready providers for a media type, compiled on first use. */
+  async runnable(type: MediaType): Promise<RunnableProvider[]> {
+    const out: RunnableProvider[] = [];
+    for (const r of this.activeRepos()) {
+      for (const s of r.scrapers) {
+        if (!this.isEnabled(r.url, s) || r.scriptErrors[s.id] || r.scriptVersions[s.id] === undefined) continue;
+        if (s.supportedTypes && !s.supportedTypes.includes(type)) continue;
+        const key = providerKey(r.url, s.id);
+        let script = this.compiled.get(key);
+        if (!script) {
+          try {
+            script = compileProvider(await readFile(this.scriptPath(r.url, s.id), 'utf8'), `${s.id}.js`);
+            this.compiled.set(key, script);
+          } catch (err) {
+            r.scriptErrors[s.id] = (err as Error).message;
+            continue;
+          }
+        }
+        out.push({ key, id: s.id, name: s.name, settings: this.config.providers[key]?.settings ?? {}, script });
+      }
+    }
+    return out;
+  }
+}

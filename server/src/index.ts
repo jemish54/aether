@@ -26,6 +26,13 @@ process.on('SIGINT', shutdown);
 try {
   await app.listen({ host: env.host, port: env.port });
   app.log.info({ version: env.version, dataDir: env.dataDir }, 'Aether ready');
+  if (ctx.plugins.needsInitialSync) {
+    // First boot: fetch providers in the background so the server is usable immediately.
+    ctx.plugins
+      .sync()
+      .then((r) => app.log.info({ providers: r.providers.ready, ms: r.durationMs }, 'providers synced'))
+      .catch((err: unknown) => app.log.warn({ err }, 'initial provider sync failed'));
+  }
 } catch (err) {
   app.log.error({ err }, 'failed to start');
   process.exit(1);
