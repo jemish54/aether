@@ -1,0 +1,48 @@
+@import 'tailwindcss';
+
+/* Aether design tokens — see docs/PLAN.md §7. */
+@theme {
+  --color-canvas: #090a0f;
+  --color-surface: #11131a;
+  --color-raised: #161924;
+  --color-sunken: #0d0f15;
+  --color-ink: #e6e8ee;
+  --color-dim: #a9aebb;
+  --color-muted: #8a8f9c;
+  --color-silver: #c9ced8;
+  --color-accent: #7c83ff;
+  --color-accent-soft: #aeb3ff;
+  --color-mint: #6ee7b7;
+  --color-amber: #f5b86b;
+  --color-hairline: rgb(255 255 255 / 0.08);
+
+  --font-sans: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'Geist Mono Variable', ui-monospace, 'SFMono-Regular', monospace;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    background: var(--color-canvas);
+  }
+  body {
+    @apply bg-canvas text-ink font-sans text-sm antialiased;
+    min-height: 100dvh;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+@utility hairline {
+  border: 1px solid var(--color-hairline);
+}

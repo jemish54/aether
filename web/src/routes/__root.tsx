@@ -1,0 +1,57 @@
+import type { QueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
+import { Link, Outlet, createRootRouteWithContext } from '@tanstack/react-router';
+import { LogoMark } from '../components/Logo';
+import { healthQuery } from '../lib/api';
+
+export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
+  component: RootLayout,
+  notFoundComponent: () => (
+    <main className="mx-auto max-w-[1360px] px-4 py-24 text-center sm:px-10">
+      <p className="font-mono text-xs uppercase tracking-widest text-muted">404</p>
+      <h1 className="mt-3 text-2xl font-semibold">This page drifted out of orbit</h1>
+      <Link to="/" className="mt-6 inline-block text-silver hover:text-white">
+        Back to Discover →
+      </Link>
+    </main>
+  ),
+});
+
+const navLink =
+  'rounded-lg px-3 py-1.5 text-muted transition-colors hover:text-ink data-[status=active]:bg-white/6 data-[status=active]:font-medium data-[status=active]:text-ink';
+
+function RootLayout() {
+  return (
+    <div className="min-h-dvh">
+      <header className="sticky top-0 z-20 border-b border-hairline bg-canvas/80 backdrop-blur-md">
+        <div className="mx-auto flex max-w-[1360px] flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3.5 sm:px-10">
+          <Link to="/" className="flex items-center gap-2.5 text-ink">
+            <LogoMark />
+            <span className="text-base font-semibold tracking-tight">Aether</span>
+          </Link>
+          <nav className="flex gap-1" aria-label="Main">
+            <Link to="/" className={navLink} activeOptions={{ exact: true }}>
+              Discover
+            </Link>
+            <Link to="/settings" className={navLink}>
+              Settings
+            </Link>
+          </nav>
+          <ServerStatus />
+        </div>
+      </header>
+      <Outlet />
+    </div>
+  );
+}
+
+function ServerStatus() {
+  const { data, isError } = useQuery(healthQuery);
+  const ok = !!data && !isError;
+  return (
+    <span className="ml-auto flex items-center gap-2 rounded-full px-2.5 py-1.5 font-mono text-xs text-muted hairline">
+      <span className={`size-1.5 rounded-full ${ok ? 'bg-mint' : 'bg-amber'}`} aria-hidden="true" />
+      {ok ? `Aether ${data.version}` : isError ? 'Server unreachable' : 'Connecting…'}
+    </span>
+  );
+}
