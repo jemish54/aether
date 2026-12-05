@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildTarget, inferExt, isUnderMediaRoot, sanitize } from '../src/services/naming.js';
 
-const roots = { moviesRoot: '/media/movies', seriesRoot: '/media/series', tagTmdbFolders: false };
+const roots = { moviesRoot: '/mnt/media/movies', seriesRoot: '/mnt/media/series', tagTmdbFolders: false };
 
 test('sanitize strips illegal characters and trailing dots', () => {
   assert.equal(sanitize('Mission: Impossible / Fallout?'), 'Mission Impossible Fallout');
@@ -16,8 +16,8 @@ test('sanitize strips illegal characters and trailing dots', () => {
 
 test('movie path follows the Silo layout', () => {
   const t = buildTarget({ type: 'movie', title: 'The Matrix', year: '1999', tmdbId: 603 }, roots, 'mkv');
-  assert.equal(t.path, '/media/movies/The Matrix (1999)/The Matrix (1999).mkv');
-  assert.equal(t.directory, '/media/movies/The Matrix (1999)');
+  assert.equal(t.path, '/mnt/media/movies/The Matrix (1999)/The Matrix (1999).mkv');
+  assert.equal(t.directory, '/mnt/media/movies/The Matrix (1999)');
   assert.equal(t.filename, 'The Matrix (1999).mkv');
   assert.equal(t.titleFolder, t.directory);
 });
@@ -28,14 +28,14 @@ test('episode path pads season and episode', () => {
     roots,
     'mp4',
   );
-  assert.equal(t.path, '/media/series/Severance (2022)/Season 02/Severance - S02E07.mp4');
-  assert.equal(t.titleFolder, '/media/series/Severance (2022)');
+  assert.equal(t.path, '/mnt/media/series/Severance (2022)/Season 02/Severance - S02E07.mp4');
+  assert.equal(t.titleFolder, '/mnt/media/series/Severance (2022)');
   assert.throws(() => buildTarget({ type: 'tv', title: 'X', year: null, tmdbId: 1 }, roots, 'mkv'));
 });
 
 test('tmdb tag and missing year', () => {
   const t = buildTarget({ type: 'movie', title: 'Dune: Part Two', year: null, tmdbId: 693134 }, { ...roots, tagTmdbFolders: true }, 'mkv');
-  assert.equal(t.path, '/media/movies/Dune Part Two {tmdb-693134}/Dune Part Two.mkv');
+  assert.equal(t.path, '/mnt/media/movies/Dune Part Two {tmdb-693134}/Dune Part Two.mkv');
 });
 
 test('extension inference', () => {
@@ -48,10 +48,10 @@ test('extension inference', () => {
 });
 
 test('scan paths must stay inside the media roots', () => {
-  assert.ok(isUnderMediaRoot('/media/movies/The Matrix (1999)', roots));
-  assert.ok(isUnderMediaRoot('/media/series', roots));
-  assert.ok(!isUnderMediaRoot('/media/moviesX', roots));
-  assert.ok(!isUnderMediaRoot('/media/movies/../../etc', roots));
+  assert.ok(isUnderMediaRoot('/mnt/media/movies/The Matrix (1999)', roots));
+  assert.ok(isUnderMediaRoot('/mnt/media/series', roots));
+  assert.ok(!isUnderMediaRoot('/mnt/media/moviesX', roots));
+  assert.ok(!isUnderMediaRoot('/mnt/media/movies/../../etc', roots));
   assert.ok(!isUnderMediaRoot('/etc/passwd', roots));
   assert.ok(!isUnderMediaRoot('media/movies/x', roots));
 });

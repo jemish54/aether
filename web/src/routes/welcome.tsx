@@ -364,7 +364,14 @@ function SiloStep({ saved, onBack, onDone }: StepProps) {
       onSkip={() => onDone(test.data?.ok === false ? 'warn' : 'skipped')}
       continueDisabled={!draft.siloUrl}
     >
-      <Field label="Silo URL" autoFocus={!draft.siloUrl} value={draft.siloUrl} onChange={(v) => set('siloUrl', v)} placeholder="http://silo:8080" />
+      <Field
+        label="Silo URL"
+        autoFocus={!draft.siloUrl}
+        value={draft.siloUrl}
+        onChange={(v) => set('siloUrl', v)}
+        placeholder="http://192.168.1.10:8090"
+        hint="Your Silo server as Aether reaches it: its address on your network, or http://silo:8080 if Aether shares a Docker network with Silo."
+      />
       <Field
         label="Admin API key"
         secret
@@ -398,10 +405,13 @@ function SiloStep({ saved, onBack, onDone }: StepProps) {
 
       <div className="flex flex-col gap-4 border-t border-hairline pt-5">
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Movies folder" value={draft.moviesRoot} onChange={(v) => set('moviesRoot', v)} placeholder="/media/movies" />
-          <Field label="Series folder" value={draft.seriesRoot} onChange={(v) => set('seriesRoot', v)} placeholder="/media/series" />
+          <Field label="Movies folder" value={draft.moviesRoot} onChange={(v) => set('moviesRoot', v)} placeholder="/mnt/media/movies" />
+          <Field label="Series folder" value={draft.seriesRoot} onChange={(v) => set('seriesRoot', v)} placeholder="/mnt/media/series" />
         </div>
-        <p className="-mt-2 text-xs text-muted">Paths as Gopeed and Silo see them inside their containers.</p>
+        <p className="-mt-2 text-xs text-muted">
+          Paths inside Silo’s container, under its MEDIA_CONTAINER_ROOT. Gopeed mounts the media at the same path, and Silo
+          needs a library for each folder.
+        </p>
         <label className="flex items-center justify-between gap-4">
           <span className="flex flex-col gap-0.5">
             <span className="text-[13px] font-medium">Tag folders with the TMDB id</span>
@@ -569,8 +579,9 @@ function Done({
 /* ---------- Bits ---------- */
 
 /**
- * Silo's address as the browser sees it. Inside Docker, Aether reaches Silo as `http://silo:8080`,
- * which the browser cannot open, so the bundled compose's published port (8090 on this host) is used.
+ * Silo's address as the browser sees it. On a shared Docker network Aether may reach Silo as
+ * `http://silo:8080`, which the browser cannot open, so Silo's default published port (8090) on this
+ * host is the best guess.
  */
 function siloBrowserUrl(siloUrl: string, path: string): string | null {
   try {

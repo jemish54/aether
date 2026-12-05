@@ -326,13 +326,13 @@ All routes live under `/api`, return JSON (except SSE), and report failures as `
 
 | Service | Image | Port | Mounts |
 | --- | --- | --- | --- |
-| aether | `ghcr.io/jemish54/aether:latest` | 3000 | `./data:/app/data` |
-| gopeed | `liwei2633/gopeed:latest` | 9999 | `/mnt/hdd/media:/media`, `./gopeed:/app/storage` |
-| silo | `ghcr.io/silo-server/silo-server:latest` | 8090→8080, 8096 | `/mnt/hdd/media:/media:ro` (`MEDIA_CONTAINER_ROOT=/media`), `./silo:/config` |
+| aether | `ghcr.io/jemish54/aether:latest` | 3000 | `aether-data:/app/data` |
+| gopeed | `liwei2633/gopeed:latest` | 127.0.0.1:9999 | `${MEDIA_ROOT}:${MEDIA_CONTAINER_ROOT}`, `./gopeed:/app/storage` |
 
-- Gopeed env (all optional; blank turns auth off): `GOPEED_USERNAME`, `GOPEED_PASSWORD`, `GOPEED_APITOKEN`. Silo env: `SECRET_KEY` (required; the compose `init` job writes one to a root-owned file loaded with `FILE__SECRET_KEY`), `MEDIA_CONTAINER_ROOT=/media`.
+- Silo is not in the stack: Aether is an add-on for the user's own Silo. `MEDIA_ROOT` and `MEDIA_CONTAINER_ROOT` (default `/mnt/media`, Silo's default) mean the same as in Silo's `.env`, so Gopeed writes where Silo scans; they also seed `MOVIES_ROOT`/`SERIES_ROOT`.
+- Gopeed env (all optional; blank turns auth off): `GOPEED_USERNAME`, `GOPEED_PASSWORD`, `GOPEED_APITOKEN`, plus `PUID`/`PGID` for file ownership.
 - First run: no `.env`. Aether redirects to the `/welcome` wizard until `setupComplete` is saved.
-- Aether reaches them at `http://gopeed:9999`, `http://silo:8080` (native) and `http://silo:8096` (Jellyfin API). The Jellyfin URL defaults to the Silo host on port 8096, so most setups set only `SILO_URL`.
+- Aether reaches Gopeed at `http://gopeed:9999`, and Silo at its published address (e.g. `http://<host>:8090`, Jellyfin API on `:8096`), or at `http://silo:8080` on a shared Docker network. The Jellyfin URL defaults to the Silo host on port 8096, so most setups set only `SILO_URL`.
 
 **CI** — `.github/workflows/docker-publish.yml`: on push to `main`, Buildx + QEMU build `linux/amd64,linux/arm64`, push `latest` and the short SHA to GHCR with the GHA cache.
 

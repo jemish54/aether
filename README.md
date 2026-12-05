@@ -38,40 +38,70 @@ search → pick an episode → Send best → Gopeed downloads → Silo rescans �
 
 ## Quickstart
 
-Requirements: Docker with Compose, and a media folder that both Gopeed and Silo can reach (default `/mnt/hdd/media`).
+Aether is an add-on for a [Silo](https://github.com/silo-server) server you already run; it doesn't install Silo. The compose file starts **Aether** and **Gopeed**.
+
+Requirements: Docker with Compose, and a running Silo with libraries for a movies folder and a series folder.
 
 ```sh
 mkdir aether && cd aether
 curl -fsSLO https://raw.githubusercontent.com/jemish54/aether/main/docker-compose.yml
+
+# Only if your Silo uses other media paths: copy these two lines from Silo's .env.
+cat > .env <<'EOF'
+MEDIA_ROOT=/mnt/hdd/media          # host folder with movies/ and series/
+MEDIA_CONTAINER_ROOT=/mnt/media    # where Silo's container sees it (Silo's default)
+EOF
+
 docker compose up -d
 ```
 
-There is nothing to configure first. On the first start, a one-shot `init` job creates Silo's secret key and the `movies/` and `series/` folders. To use a different media folder, run `MEDIA_DIR=/srv/media docker compose up -d` or set it in a `.env` file (see [`.env.example`](.env.example)).
-
 Then open Aether at `http://<host>:3000`. A setup wizard walks you through each connection and tests it as you go:
 
-1. **Discovery.** Paste a free [TMDB API key](https://www.themoviedb.org/settings/api).
+1. **Discovery.** Paste your own free [TMDB API key](https://www.themoviedb.org/settings/api).
 2. **Downloads.** Gopeed is already filled in (`http://gopeed:9999`). Press **Test and continue**.
-3. **Library.** Open Silo at `http://<host>:8090`, create the admin account, and add libraries for `/media/movies` and `/media/series`. Then go to **Admin → API keys**, create a key (`sa_…`), and paste it into the wizard.
+3. **Library.** Enter Silo's address as Aether reaches it, e.g. `http://192.168.1.10:8090`. In Silo, go to **Admin → API keys**, create a key (`sa_…`), and paste it in. The movie and series folders are filled in from `MEDIA_CONTAINER_ROOT`.
 4. **Providers.** The default Nuvio provider repository syncs on its own. You can add more later.
 
 Every step can be skipped and finished later in **Settings**, which also has **Run guided setup again**. Then search for something, pick an episode, and press **Send best to Gopeed**.
 
-> Back up Silo's secret key along with `./silo`: Silo can't decrypt its stored credentials without it.
-> `docker compose cp silo:/secrets/secret_key ./silo-secret-key && chmod 600 ./silo-secret-key`
+### Media paths: the one thing to get right
+
+Gopeed saves a file at a path, then Aether asks Silo to scan that same path. So **Gopeed must mount your media at the same container path as Silo**:
+
+```
+host  /mnt/hdd/media/movies/Dune (2021)/Dune (2021).mkv
+        ├─ Gopeed writes  /mnt/media/movies/Dune (2021)/…   (MEDIA_ROOT → MEDIA_CONTAINER_ROOT)
+        └─ Silo scans     /mnt/media/movies/Dune (2021)/…   (Silo's own mount of the same folder)
+```
+
+Using the same `MEDIA_ROOT` and `MEDIA_CONTAINER_ROOT` as Silo's `.env` gets this right. Gopeed writes as root by default. To keep files owned by your media user, set `PUID` and `PGID`, as long as that account can write to the folder.
+
+### Sharing a Docker network with Silo (optional)
+
+By default Aether reaches Silo through the host, at Silo's published port. If both run on one Docker host, you can join Silo's network instead and use `http://silo:8080` (and `http://silo:8096`). Add this to `docker-compose.yml`, with the network name from `docker network ls`:
+
+```yaml
+services:
+  aether:
+    networks: [default, silo]
+networks:
+  silo:
+    external: true
+    name: <silo's network>
+```
 
 ## Updating
 
-Every push to `main` publishes `ghcr.io/jemish54/aether:latest`. To update the whole stack:
+Every push to `main` publishes `ghcr.io/jemish54/aether:latest`. To update:
 
 ```sh
 cd aether
-docker compose pull        # new Aether, Gopeed and Silo images
+docker compose pull        # new Aether and Gopeed images
 docker compose up -d       # recreates only the containers whose image changed
 docker image prune -f      # optional: remove the old images
 ```
 
-Settings, providers and tracked downloads live in the `aether-data` volume, and Silo's library and key in `./silo` and the `silo-secret` volume, so they survive updates. When a release changes `docker-compose.yml`, download it again before `pull` (check [CHANGELOG.md](CHANGELOG.md)).
+Settings, providers and tracked downloads live in the `aether-data` volume, so they survive updates. When a release changes `docker-compose.yml`, download it again before `pull` (check [CHANGELOG.md](CHANGELOG.md)). Silo is updated on its own, the way you installed it.
 
 To pin a version instead of following `latest`, use the image tag of a commit, such as `ghcr.io/jemish54/aether:sha-6544e97`.
 
@@ -98,11 +128,11 @@ Nothing is required: everything can be set in the setup wizard or in **Settings*
 | `TMDB_API_KEY` | — | TMDB v3 API key or v4 read access token |
 | `GOPEED_URL` | — | Gopeed base URL, e.g. `http://gopeed:9999` |
 | `GOPEED_TOKEN` | — | Gopeed API token (`GOPEED_APITOKEN` on the Gopeed side) |
-| `SILO_URL` | — | Silo native API, e.g. `http://silo:8080` (scans) |
+| `SILO_URL` | — | Silo native API (scans), e.g. `http://192.168.1.10:8090` |
 | `SILO_JELLYFIN_URL` | Silo host on `:8096` | Silo's Jellyfin-compatible API ("In Silo" lookups) |
 | `SILO_API_KEY` | — | Silo admin API key (`sa_…`) |
-| `MOVIES_ROOT` | `/media/movies` | Movie folder, as Gopeed and Silo see it |
-| `SERIES_ROOT` | `/media/series` | Series folder, as Gopeed and Silo see it |
+| `MOVIES_ROOT` | `/mnt/media/movies` | Movie folder, as Gopeed and Silo see it |
+| `SERIES_ROOT` | `/mnt/media/series` | Series folder, as Gopeed and Silo see it |
 | `TAG_TMDB_FOLDERS` | `false` | Append `{tmdb-ID}` to title folders |
 | `PROVIDER_TIMEOUT_MS` | `12000` | Per-provider timeout (2000–120000) |
 | `NUVIO_MANIFEST_URLS` | yoruix/nuvio-providers | Comma-separated provider repository manifests |
@@ -110,7 +140,7 @@ Nothing is required: everything can be set in the setup wizard or in **Settings*
 | `DATA_DIR` | `/app/data` | Settings, provider scripts, tracked tasks |
 | `LOG_LEVEL` | `info` | `fatal` … `trace`, or `silent` |
 
-The compose file adds `MEDIA_DIR`, port overrides, and optional Gopeed credentials (`GOPEED_API_TOKEN`, `GOPEED_USERNAME`, `GOPEED_PASSWORD`). Gopeed runs without credentials by default because only Aether reaches its API, over the compose network, and its web UI is published on `127.0.0.1` only. Set the credentials before you publish Gopeed's port on your network. See [`.env.example`](.env.example).
+The compose file adds `MEDIA_ROOT` and `MEDIA_CONTAINER_ROOT` (which also set `MOVIES_ROOT` and `SERIES_ROOT`), Gopeed's `PUID`/`PGID`, port overrides, and optional Gopeed credentials (`GOPEED_API_TOKEN`, `GOPEED_USERNAME`, `GOPEED_PASSWORD`). Gopeed runs without credentials by default because only Aether reaches its API, over the compose network, and its web UI is published on `127.0.0.1` only. Set the credentials before you publish Gopeed's port on your network. See [`.env.example`](.env.example).
 
 ## Architecture
 
@@ -159,7 +189,7 @@ npm run dev:server    # API on :3000 (tsx watch)
 npm run dev:web       # UI on :5173, proxies /api
 npm run typecheck && npm test && npm run build
 scripts/smoke.sh http://127.0.0.1:3000
-scripts/compose-check.sh   # Docker: the stack starts with no .env, Silo's key handoff works
+scripts/compose-check.sh   # Docker: no .env needed, Gopeed and Aether agree on media paths
 ```
 
 The workspaces are `shared` (TypeBox schemas and types shared by both sides), `server` (Fastify) and `web` (React 19, Vite, Tailwind 4).

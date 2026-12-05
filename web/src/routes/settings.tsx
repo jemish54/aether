@@ -80,7 +80,7 @@ function SettingsPage() {
           <Secret label="API token" k="gopeedToken" {...field} />
         </ServiceCard>
         <ServiceCard service="silo" title="Silo" hint="In Silo badges read the Jellyfin-compatible API; scans use the native API." beforeTest={saveNow}>
-          <Text label="Native API URL" k="siloUrl" placeholder="http://silo:8080" {...field} />
+          <Text label="Native API URL" k="siloUrl" placeholder="http://192.168.1.10:8090" {...field} />
           <Text label="Jellyfin API URL" k="siloJellyfinUrl" placeholder="Empty: the native host on port 8096" {...field} />
           <Secret label="Admin API key" k="siloApiKey" {...field} />
         </ServiceCard>
@@ -88,8 +88,8 @@ function SettingsPage() {
 
       <Section id="library" title="Library layout" hint="Paths as Gopeed and Silo see them inside their containers.">
         <div className="grid gap-4 rounded-2xl bg-surface p-5 hairline sm:grid-cols-2">
-          <Text label="Movies root" k="moviesRoot" placeholder="/media/movies" {...field} />
-          <Text label="Series root" k="seriesRoot" placeholder="/media/series" {...field} />
+          <Text label="Movies root" k="moviesRoot" placeholder="/mnt/media/movies" {...field} />
+          <Text label="Series root" k="seriesRoot" placeholder="/mnt/media/series" {...field} />
           <label className="flex items-center justify-between gap-4 sm:col-span-2">
             <span className="flex flex-col gap-0.5">
               <span className="font-medium">Tag folders with the TMDB id</span>

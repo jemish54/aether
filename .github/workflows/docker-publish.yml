@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Check the compose stack (no .env, Silo key handoff)
+      - name: Check the compose stack (no .env, matching media paths)
         run: ./scripts/compose-check.sh
 
   image:

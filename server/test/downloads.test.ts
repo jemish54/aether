@@ -91,9 +91,9 @@ test('preview builds the Silo path; DASH and incomplete episodes are refused', a
     payload: { media: { type: 'movie', tmdbId: 603, title: 'The Matrix', year: '1999' }, stream: { url: 'https://x/v.m3u8', protocol: 'hls' } },
   });
   assert.deepEqual(res.json(), {
-    directory: '/media/movies/The Matrix (1999)',
+    directory: '/mnt/media/movies/The Matrix (1999)',
     filename: 'The Matrix (1999).mp4',
-    path: '/media/movies/The Matrix (1999)/The Matrix (1999).mp4',
+    path: '/mnt/media/movies/The Matrix (1999)/The Matrix (1999).mp4',
     ext: 'mp4',
     keepsOwnName: false,
   });
@@ -103,7 +103,7 @@ test('preview builds the Silo path; DASH and incomplete episodes are refused', a
     url: '/api/downloads/preview',
     payload: { media: { type: 'movie', tmdbId: 603, title: 'The Matrix', year: '1999' }, stream: { url: 'magnet:?xt=urn:btih:abc', protocol: 'torrent' } },
   });
-  assert.equal(res.json().path, '/media/movies/The Matrix (1999)');
+  assert.equal(res.json().path, '/mnt/media/movies/The Matrix (1999)');
   assert.equal(res.json().keepsOwnName, true);
 
   res = await t.app.inject({
@@ -137,13 +137,13 @@ test('handoff, watcher, one debounced scan per folder, and safe remove', async (
   for (const n of [1, 2]) {
     const res = await t.app.inject({ method: 'POST', url: '/api/downloads', payload: episode(n) });
     assert.equal(res.statusCode, 201);
-    assert.equal(res.json().path, `/media/series/Severance (2022)/Season 01/Severance - S01E0${n}.mkv`);
+    assert.equal(res.json().path, `/mnt/media/series/Severance (2022)/Season 01/Severance - S01E0${n}.mkv`);
   }
   const sent = gp.tasks.get('task1');
   assert.deepEqual(sent?.meta.req, { url: 'https://cdn.example/s1e1.mkv', extra: { header: { Referer: 'https://site.example/' } } });
   assert.deepEqual(sent?.meta.opts, {
     name: 'Severance - S01E01.mkv',
-    path: '/media/series/Severance (2022)/Season 01',
+    path: '/mnt/media/series/Severance (2022)/Season 01',
     skipAutoCategorize: true,
   });
 
@@ -168,7 +168,7 @@ test('handoff, watcher, one debounced scan per folder, and safe remove', async (
   assert.equal(silo.scans.length, 0, 'scan waits out the debounce');
 
   await t.ctx.transfers.flushScans();
-  assert.deepEqual(silo.scans, [{ path: '/media/series/Severance (2022)' }], 'one scan for the folder');
+  assert.deepEqual(silo.scans, [{ path: '/mnt/media/series/Severance (2022)' }], 'one scan for the folder');
   res = await t.app.inject({ url: '/api/transfers' });
   assert.deepEqual(res.json().tasks.map((x: { scan: string }) => x.scan), ['queued', 'queued']);
 

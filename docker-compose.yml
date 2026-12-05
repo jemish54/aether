@@ -1,10 +1,11 @@
-# Aether + Gopeed + Silo on one host. No configuration needed before the first start:
+# Aether + Gopeed: an add-on for a Silo server you already run.
 #
 #   docker compose up -d   # then open http://<host>:3000 and follow the setup wizard
 #
-# Gopeed writes into the media tree and Silo reads the same tree at the same path
-# (/media), so the paths Aether builds are valid in both containers.
-# Every variable below is optional; see .env.example for the overrides.
+# Gopeed writes downloads into your media folder, and Aether asks Silo to scan them. Both
+# must use the same paths, so Gopeed mounts the media exactly where Silo's container does.
+# MEDIA_ROOT and MEDIA_CONTAINER_ROOT mean the same as in Silo's own .env: copy them from
+# there if yours differ from the defaults. Every variable is optional; see .env.example.
 
 name: aether
 
@@ -20,16 +21,18 @@ services:
       TMDB_API_KEY: ${TMDB_API_KEY:-}
       GOPEED_URL: http://gopeed:9999
       GOPEED_TOKEN: ${GOPEED_API_TOKEN:-}
-      SILO_URL: http://silo:8080
-      SILO_JELLYFIN_URL: http://silo:8096
+      SILO_URL: ${SILO_URL:-}
+      SILO_JELLYFIN_URL: ${SILO_JELLYFIN_URL:-}
       SILO_API_KEY: ${SILO_API_KEY:-}
+      # Paths inside Silo's container, which Gopeed shares.
+      MOVIES_ROOT: ${MEDIA_CONTAINER_ROOT:-/mnt/media}/movies
+      SERIES_ROOT: ${MEDIA_CONTAINER_ROOT:-/mnt/media}/series
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:
       # Named volume: created with the image's non-root owner, so no chown is needed.
       - aether-data:/app/data
     depends_on:
       - gopeed
-      - silo
     deploy:
       resources:
         limits:
@@ -39,68 +42,23 @@ services:
     image: liwei2633/gopeed:latest
     container_name: gopeed
     restart: unless-stopped
-    # Only Aether talks to Gopeed, over the compose network, so the API needs no
+    # Only Aether talks to Gopeed, over this compose network, so the API needs no
     # credentials by default. The web UI is published on the host's loopback only.
     # To expose it on your network, drop "127.0.0.1:" and set GOPEED_PASSWORD and
     # GOPEED_API_TOKEN in .env (then enter the same token in Aether's Settings).
     ports:
       - "127.0.0.1:${GOPEED_PORT:-9999}:9999"
     environment:
+      # The account that owns downloaded files. Root by default; set Silo's PUID/PGID if
+      # that account can write to the media folder.
+      PUID: ${PUID:-0}
+      PGID: ${PGID:-0}
       GOPEED_USERNAME: ${GOPEED_USERNAME:-admin}
       GOPEED_PASSWORD: ${GOPEED_PASSWORD:-}
       GOPEED_APITOKEN: ${GOPEED_API_TOKEN:-}
     volumes:
-      - ${MEDIA_DIR:-/mnt/hdd/media}:/media
+      - ${MEDIA_ROOT:-/mnt/hdd/media}:${MEDIA_CONTAINER_ROOT:-/mnt/media}
       - ./gopeed:/app/storage
-
-  # First-start job. Silo refuses to start without a master key, so this creates a
-  # random one and keeps it in the silo-secret volume; later starts reuse it. Back it
-  # up with: docker compose cp silo:/secrets/secret_key ./silo-secret-key
-  # It also creates the movies/ and series/ folders that Silo's libraries point at.
-  init:
-    image: alpine:3.21
-    restart: "no"
-    network_mode: none
-    command:
-      - sh
-      - -c
-      - |
-        set -eu
-        mkdir -p /media/movies /media/series
-        f=/secrets/secret_key
-        if [ ! -s "$$f" ]; then
-          umask 077
-          head -c 48 /dev/urandom | base64 | tr -d '\n' > "$$f"
-          echo "created a new Silo secret key"
-        fi
-        chown 0:0 "$$f" && chmod 400 "$$f"
-    volumes:
-      - silo-secret:/secrets
-      - ${MEDIA_DIR:-/mnt/hdd/media}:/media
-
-  silo:
-    image: ghcr.io/silo-server/silo-server:latest
-    container_name: silo
-    restart: unless-stopped
-    # Silo bundles PostgreSQL: give it time to shut down cleanly (Silo's own compose uses 2m).
-    stop_grace_period: 2m
-    ports:
-      - "${SILO_PORT:-8090}:8080"   # native API and web UI
-      # Jellyfin-compatible API for Jellyfin clients. Aether uses it over the compose network,
-      # so change SILO_JF_PORT freely if a real Jellyfin already uses 8096 on this host.
-      - "${SILO_JF_PORT:-8096}:8096"
-    environment:
-      # Loaded by the image's init as root from a root-owned file outside /config.
-      FILE__SECRET_KEY: /secrets/secret_key
-      MEDIA_CONTAINER_ROOT: /media
-    volumes:
-      - ${MEDIA_DIR:-/mnt/hdd/media}:/media:ro
-      - ./silo:/config
-      - silo-secret:/secrets:ro
-    depends_on:
-      init:
-        condition: service_completed_successfully
 
 volumes:
   aether-data:
-  silo-secret:

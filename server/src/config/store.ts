@@ -39,8 +39,8 @@ export function defaultsFromEnv(env: EnvVars): Settings {
     siloUrl: env.SILO_URL ?? '',
     siloJellyfinUrl: env.SILO_JELLYFIN_URL ?? '',
     siloApiKey: env.SILO_API_KEY ?? '',
-    moviesRoot: env.MOVIES_ROOT || '/media/movies',
-    seriesRoot: env.SERIES_ROOT || '/media/series',
+    moviesRoot: env.MOVIES_ROOT || '/mnt/media/movies',
+    seriesRoot: env.SERIES_ROOT || '/mnt/media/series',
     tagTmdbFolders: bool(env.TAG_TMDB_FOLDERS, false),
     providerTimeoutMs: Number.isInteger(timeout) ? timeout : 12_000,
     manifestUrls: (env.NUVIO_MANIFEST_URLS ?? DEFAULT_MANIFEST_URL)

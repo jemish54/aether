@@ -13,17 +13,21 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
-- The compose stack starts with no `.env`. A one-shot `init` job creates Silo's secret key
-  (loaded through `FILE__SECRET_KEY`) and the `movies/` and `series/` folders. Gopeed runs
-  without credentials on the compose network, with its UI bound to `127.0.0.1`; all variables in
-  `.env.example` are now optional overrides.
-- Silo gets a 2-minute stop grace period for its bundled PostgreSQL, and its Jellyfin port can be
-  changed with `SILO_JF_PORT` when a real Jellyfin already uses 8096.
+- **Silo is no longer part of the compose stack.** Aether is an add-on for a Silo server you
+  already run: `docker-compose.yml` starts Aether and Gopeed only, with no `.env` needed.
+  `MEDIA_ROOT` and `MEDIA_CONTAINER_ROOT` mean the same as in Silo's `.env` and keep Gopeed's
+  mount and Aether's library folders on the paths Silo scans.
+- The default library folders are `/mnt/media/movies` and `/mnt/media/series`, matching Silo's
+  default `MEDIA_CONTAINER_ROOT`. Existing installs keep their saved folders.
+- Gopeed runs without credentials on the compose network, with its UI bound to `127.0.0.1`, and
+  takes `PUID`/`PGID` for file ownership. All variables in `.env.example` are optional.
 - Existing installs keep working: a config saved before the wizard existed counts as set up.
 - The TMDB cache is also capped at 16 MB of response text, not only at 500 responses. The
   "In Silo" index logs a warning when a library outgrows its 50,000-title limit.
-- CI runs `scripts/compose-check.sh`: the compose stack must start with no `.env`, and Silo's
-  generated key must pass the checks Silo's image runs before loading it.
+- The image builds once on the CI runner's own platform, without CPU emulation, so CI is about
+  twice as fast.
+- CI runs `scripts/compose-check.sh`: the stack must start with no `.env`, and Gopeed's media mount
+  must match Aether's library folders.
 
 ## [0.1.0] - 2026-12-05
 

@@ -161,9 +161,9 @@ test('Silo lookup, series episodes, and index caching', async (ctx) => {
   assert.deepEqual(res.json(), { configured: true, inLibrary: false, seasons: {} });
   assert.equal(silo.itemCalls(), 1, 'index fetched once');
 
-  res = await t.app.inject({ method: 'POST', url: '/api/silo/scan', payload: { path: '/media/movies/The Matrix (1999)' } });
-  assert.deepEqual(res.json(), { ok: true, mode: 'path', detail: 'Scan queued for /media/movies/The Matrix (1999)' });
-  assert.deepEqual(silo.scans, [{ path: '/media/movies/The Matrix (1999)' }]);
+  res = await t.app.inject({ method: 'POST', url: '/api/silo/scan', payload: { path: '/mnt/media/movies/The Matrix (1999)' } });
+  assert.deepEqual(res.json(), { ok: true, mode: 'path', detail: 'Scan queued for /mnt/media/movies/The Matrix (1999)' });
+  assert.deepEqual(silo.scans, [{ path: '/mnt/media/movies/The Matrix (1999)' }]);
 
   await t.app.inject({ method: 'POST', url: '/api/silo/lookup', payload: { items: [{ tmdbId: 603, type: 'movie' }] } });
   assert.equal(silo.itemCalls(), 2, 'a scan invalidates the index');
@@ -178,7 +178,7 @@ test('Silo scan falls back to every library when path scans are rejected', async
   const t = await makeApp({ SILO_URL: silo.url, SILO_API_KEY: SILO_KEY });
   ctx.after(() => Promise.all([t.close(), silo.close()]));
 
-  const res = await t.app.inject({ method: 'POST', url: '/api/silo/scan', payload: { path: '/media/series/Severance (2022)' } });
+  const res = await t.app.inject({ method: 'POST', url: '/api/silo/scan', payload: { path: '/mnt/media/series/Severance (2022)' } });
   assert.deepEqual(res.json(), { ok: true, mode: 'library', detail: 'Scan queued for 2 libraries' });
   assert.deepEqual(silo.scans, [{ library_id: 'lib-movies' }, { library_id: 'lib-tv' }]);
 });

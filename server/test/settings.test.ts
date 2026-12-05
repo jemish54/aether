@@ -19,7 +19,7 @@ test('env vars seed defaults and secrets come back masked', async () => {
   assert.equal(s.tmdbApiKey, '');
   assert.deepEqual(s.manifestUrls, [DEFAULT_MANIFEST_URL]);
   assert.equal(s.providerTimeoutMs, 12_000);
-  assert.equal(s.moviesRoot, '/media/movies');
+  assert.equal(s.moviesRoot, '/mnt/media/movies');
   await t.close();
 });
 
