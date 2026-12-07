@@ -158,7 +158,7 @@ export function StreamPanel({ media, heading }: { media: DownloadMedia | null; h
               <select
                 value={sort}
                 onChange={(e) => setSort(e.target.value as Sort)}
-                className="h-8 rounded-lg bg-sunken px-2 text-ink hairline"
+                className="h-9 rounded-lg bg-sunken px-2 text-base text-ink hairline sm:h-8 sm:text-xs"
                 aria-label="Sort streams"
               >
                 {Object.entries(SORTS).map(([id, s]) => (

@@ -64,7 +64,7 @@ export function SearchBox() {
         }}
         placeholder="Search movies and series"
         aria-label="Search movies and series"
-        className="min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-muted [&::-webkit-search-cancel-button]:hidden"
+        className="min-w-0 flex-1 bg-transparent text-base text-ink outline-none placeholder:text-muted sm:text-sm [&::-webkit-search-cancel-button]:hidden"
       />
       {value ? (
         <button type="button" aria-label="Clear search" onClick={() => setValue('')} className="text-muted hover:text-ink">

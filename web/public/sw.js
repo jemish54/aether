@@ -1,7 +1,7 @@
 // Minimal Aether service worker: caches the static app shell and hashed Vite assets,
 // while leaving /api/* requests strictly on the network.
-const CACHE = 'aether-shell-v1';
-const PRECACHE = ['/', '/manifest.webmanifest', '/favicon.png', '/icon-192.png', '/icon-512.png'];
+const CACHE = 'aether-shell-v3';
+const PRECACHE = ['/', '/manifest.webmanifest', '/favicon.ico', '/favicon.png', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

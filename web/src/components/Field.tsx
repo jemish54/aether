@@ -3,7 +3,7 @@ import { MASK_CHAR } from '@aether/shared';
 import { Chip } from './Chip';
 
 export const inputClass =
-  'h-11 w-full min-w-0 rounded-[10px] bg-sunken px-3 font-mono text-[13px] text-ink hairline outline-none placeholder:font-sans placeholder:text-muted/70 focus:border-accent/60';
+  'h-11 w-full min-w-0 rounded-[10px] bg-sunken px-3 font-mono text-base text-ink hairline outline-none placeholder:font-sans placeholder:text-muted/70 focus:border-accent/60 sm:text-[13px]';
 
 /**
  * Labelled text input. `secret` fields arrive masked from the server: focusing selects the mask so

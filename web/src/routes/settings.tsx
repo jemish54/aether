@@ -20,7 +20,7 @@ export const Route = createFileRoute('/settings')({
 
 const errorText = (err: unknown) => (err instanceof ApiRequestError ? err.message : 'Could not reach the Aether server');
 const input =
-  'h-10 w-full min-w-0 rounded-[10px] bg-sunken px-3 text-ink hairline outline-none placeholder:text-muted/70 focus:border-accent/60';
+  'h-10 w-full min-w-0 rounded-[10px] bg-sunken px-3 text-base text-ink hairline outline-none placeholder:text-muted/70 focus:border-accent/60 sm:text-sm';
 
 function SettingsPage() {
   const qc = useQueryClient();
@@ -181,7 +181,7 @@ function Text({ label, k, placeholder, value, set }: FieldProps<'gopeedUrl' | 's
   return (
     <label className="flex min-w-0 flex-col gap-1.5">
       <span className="text-[13px] text-dim">{label}</span>
-      <input className={`${input} font-mono text-[13px]`} value={value(k)} placeholder={placeholder} spellCheck={false} autoComplete="off" onChange={(e) => set(k, e.target.value.trim())} />
+      <input className={`${input} font-mono sm:text-[13px]`} value={value(k)} placeholder={placeholder} spellCheck={false} autoComplete="off" onChange={(e) => set(k, e.target.value.trim())} />
     </label>
   );
 }
@@ -197,7 +197,7 @@ function Secret({ label, k, value, set }: FieldProps<'tmdbApiKey' | 'gopeedToken
         {v && masked && <Chip variant="muted">saved</Chip>}
       </span>
       <input
-        className={`${input} font-mono text-[13px]`}
+        className={`${input} font-mono sm:text-[13px]`}
         type={masked ? 'text' : 'password'}
         value={v}
         placeholder="Not set"
@@ -394,7 +394,7 @@ function Providers() {
             if (repoUrl.trim()) addRepo.mutate(repoUrl.trim());
           }}
         >
-          <input className={`${input} font-mono text-[13px]`} value={repoUrl} onChange={(e) => setRepoUrl(e.target.value)} placeholder="Nuvio repo or Stremio addon …/manifest.json" aria-label="Nuvio repository or Stremio addon manifest URL" spellCheck={false} />
+          <input className={`${input} font-mono sm:text-[13px]`} value={repoUrl} onChange={(e) => setRepoUrl(e.target.value)} placeholder="Nuvio repo or Stremio addon …/manifest.json" aria-label="Nuvio repository or Stremio addon manifest URL" spellCheck={false} />
           <button type="submit" disabled={!repoUrl.trim() || addRepo.isPending} className="flex h-10 shrink-0 items-center gap-1.5 rounded-[10px] bg-ink px-4 font-semibold text-canvas hover:bg-white disabled:opacity-40">
             {addRepo.isPending ? <LoaderCircle size={15} className="animate-spin" /> : <Plus size={15} />} Add
           </button>
