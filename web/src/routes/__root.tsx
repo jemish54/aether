@@ -1,11 +1,13 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { useQuery } from '@tanstack/react-query';
 import { Link, Outlet, createRootRouteWithContext, redirect, useRouterState } from '@tanstack/react-router';
+import { MonitorDown } from 'lucide-react';
 import { LogoMark } from '../components/Logo';
 import { SearchBox } from '../components/SearchBox';
 import { Toaster } from '../components/Toaster';
 import { TransfersButton, TransfersDrawer } from '../components/Transfers';
 import { healthQuery, settingsQuery } from '../lib/api';
+import { promptInstall, usePwaState } from '../lib/pwa';
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   // First run: everything leads to the setup wizard until it is finished or skipped.
@@ -41,7 +43,7 @@ function RootLayout() {
   }
   return (
     <div className="min-h-dvh">
-      <header className="sticky top-0 z-20 border-b border-hairline bg-canvas/80 backdrop-blur-md">
+      <header className="sticky top-0 z-20 border-b border-hairline bg-canvas/80 pt-[env(safe-area-inset-top)] backdrop-blur-md">
         <div className="mx-auto flex max-w-[1360px] flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3 sm:px-10 sm:py-3.5">
           <Link to="/" className="flex items-center gap-2.5 text-ink">
             <LogoMark />
@@ -60,12 +62,13 @@ function RootLayout() {
           </div>
           <div className="ml-auto flex items-center gap-2">
             <ServerStatus />
+            <InstallButton />
             <TransfersButton />
           </div>
         </div>
       </header>
       <Outlet />
-      <footer className="mx-auto max-w-[1360px] px-4 pb-10 sm:px-10">
+      <footer className="mx-auto max-w-[1360px] px-4 pb-[max(2.5rem,env(safe-area-inset-bottom))] sm:px-10">
         <p className="border-t border-hairline pt-6 text-xs text-muted">
           Metadata and images from{' '}
           <a href="https://www.themoviedb.org" target="_blank" rel="noreferrer" className="text-dim hover:text-ink">
@@ -77,6 +80,23 @@ function RootLayout() {
       <TransfersDrawer />
       <Toaster />
     </div>
+  );
+}
+
+function InstallButton() {
+  const { canInstall } = usePwaState();
+  if (!canInstall) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => void promptInstall()}
+      aria-label="Install Aether app"
+      title="Install Aether"
+      className="flex h-9 items-center gap-1.5 rounded-[10px] bg-surface px-2.5 text-[13px] font-medium text-accent-soft hairline hover:border-white/16 hover:text-white sm:px-3"
+    >
+      <MonitorDown size={15} aria-hidden="true" />
+      <span className="hidden sm:inline">Install</span>
+    </button>
   );
 }
 

@@ -38,6 +38,7 @@ search → pick an episode → Send best → Gopeed downloads → Silo rescans �
 - **Transfers drawer** (press `t`). Shows progress, speed and ETA, with pause, resume and delete. Status moves through **Downloading → Scanning Silo → In Silo**. Deleting an unfinished or failed download removes the Gopeed task, its partial file and Aether's record. **Clear failed** does that for every failed download at once. Removing a finished task never deletes the file.
 - **Guided setup.** A first-run wizard connects TMDB, Gopeed and Silo, testing each one as you go. No `.env` editing.
 - **Settings in the UI.** Connection tests, masked secrets, the library layout with a live path preview, provider sources (Nuvio repositories and Stremio addons), and per-provider toggles. A configured addon URL can hold API keys (a debrid key in Torrentio's, for one), so its path is shown redacted.
+- **Installable Web App (PWA).** Web app manifest, sized and maskable icons, safe-area layout, and a service worker that caches the app shell while keeping `/api/*` requests live. Serve behind HTTPS (or `localhost`) for browser install prompts and offline shell caching.
 
 ## Quickstart
 

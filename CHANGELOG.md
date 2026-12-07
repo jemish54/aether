@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Progressive Web App (PWA)** support: web app manifest (`manifest.webmanifest`), resized `192 px`, `512 px`, maskable and Apple touch icons, iOS standalone metadata, safe-area inset padding, a header/Settings install option, and a service worker (`sw.js`) that caches the app shell and hashed assets while keeping `/api/*` requests strictly network-only.
 - Text cut to fit is never lost: release names, titles, file names, save paths, source
   addresses and source errors get a **more** control when they don't fit. It unfolds the full
   text in place, wrapped, with Copy (where the browser blocks the clipboard, Copy selects the

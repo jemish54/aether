@@ -6,7 +6,10 @@ import '@fontsource-variable/geist';
 import '@fontsource-variable/geist-mono';
 import './styles.css';
 import { shouldRetry } from './lib/api';
+import { initPwa } from './lib/pwa';
 import { routeTree } from './routeTree.gen';
+
+initPwa();
 
 const queryClient = new QueryClient({
   defaultOptions: {

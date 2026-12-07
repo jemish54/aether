@@ -149,7 +149,7 @@ export function TransfersDrawer() {
           ))}
         </div>
         {tab === 'active' && failed.length > 0 && <ClearFailed tasks={failed} />}
-        <div className="mt-3 flex-1 overflow-y-auto px-3 pb-5">
+        <div className="mt-3 flex-1 overflow-y-auto px-3 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
           {error ? (
             <DrawerNote>{error instanceof ApiRequestError ? error.message : 'Could not load transfers'}</DrawerNote>
           ) : data && !data.configured ? (

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, createFileRoute } from '@tanstack/react-router';
-import { LoaderCircle, Plus, RefreshCw, Trash2, X } from 'lucide-react';
+import { LoaderCircle, MonitorDown, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import type { ConnectionTest, PluginsState, RefreshResult, ServiceName, Settings, SettingsPatch } from '@aether/shared';
 import { MASK_CHAR } from '@aether/shared';
 import { Chip } from '../components/Chip';
@@ -10,6 +10,7 @@ import { ConnectionChecks } from '../components/ConnectionChecks';
 import { Switch } from '../components/Switch';
 import { ApiRequestError, pluginsQuery, send, settingsQuery } from '../lib/api';
 import { redactUrl } from '../lib/format';
+import { promptInstall, usePwaState } from '../lib/pwa';
 import { toast } from '../lib/toast';
 
 export const Route = createFileRoute('/settings')({
@@ -124,8 +125,10 @@ function SettingsPage() {
 
       <Providers />
 
+      <WebAppSection />
+
       {dirty && (
-        <div className="fixed inset-x-3 bottom-3 z-30 mx-auto flex max-w-[640px] animate-fade-in items-center gap-3 rounded-2xl bg-raised p-3 pl-5 shadow-2xl shadow-black/60 hairline">
+        <div className="fixed inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-[640px] animate-fade-in items-center gap-3 rounded-2xl bg-raised p-3 pl-5 shadow-2xl shadow-black/60 hairline">
           <span className="flex-1 text-[13px] text-dim">
             {Object.keys(draft).length} unsaved {Object.keys(draft).length === 1 ? 'change' : 'changes'}
           </span>
@@ -443,6 +446,50 @@ function Providers() {
   );
 }
 
+
+function WebAppSection() {
+  const { installed, canInstall, secureContext, isIos } = usePwaState();
+
+  const statusText = installed
+    ? 'Running as an installed web app.'
+    : canInstall
+      ? 'Install Aether as a standalone app on your device.'
+      : isIos
+        ? 'In Safari, open the Share menu and choose Add to Home Screen.'
+        : !secureContext
+          ? 'PWA install prompts and service worker caching require HTTPS (or localhost). Serve Aether behind a TLS reverse proxy to enable them.'
+          : 'Use your browser menu to install or add Aether to your home screen.';
+
+  return (
+    <Section id="pwa" title="Web app" hint="Install Aether on desktop or mobile as a standalone PWA.">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-surface p-5 hairline">
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <div className="flex items-center gap-2">
+            <span className="font-medium">Progressive Web App</span>
+            {installed ? (
+              <Chip variant="mint">installed</Chip>
+            ) : canInstall ? (
+              <Chip variant="accent">ready</Chip>
+            ) : !secureContext ? (
+              <Chip variant="amber">HTTPS required</Chip>
+            ) : null}
+          </div>
+          <p className="text-[13px] text-muted">{statusText}</p>
+        </div>
+        {canInstall && (
+          <button
+            type="button"
+            onClick={() => void promptInstall()}
+            className="flex h-10 shrink-0 items-center gap-2 rounded-[10px] bg-ink px-4 font-semibold text-canvas hover:bg-white"
+          >
+            <MonitorDown size={15} aria-hidden="true" />
+            Install app
+          </button>
+        )}
+      </div>
+    </Section>
+  );
+}
 
 /** Which copy of a scraper runs instead of this one. */
 function duplicateNote(key: string, data: PluginsState): string {
