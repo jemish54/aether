@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { CustomItem, DiscoverFilter, Genre, HomeLayout, HomeRail, MediaType, RailSource, TitleSummary } from '@aether/shared';
-import { LANGUAGES } from '@aether/shared';
+import { LANGUAGES, countryName } from '@aether/shared';
 import { genresQuery, homeQuery, send } from './api';
 import { toast } from './toast';
 import { flashRail } from './ui';
@@ -16,6 +16,25 @@ const SORT_LABEL = { popular: 'Popular', 'top-rated': 'Top rated', newest: 'New'
 const years = (f: DiscoverFilter): string =>
   f.yearFrom && f.yearTo ? (f.yearFrom === f.yearTo ? String(f.yearFrom) : `${f.yearFrom}–${f.yearTo}`) : f.yearFrom ? `${f.yearFrom} on` : f.yearTo ? `to ${f.yearTo}` : '';
 
+/** "made in India", "streaming in India", "in Indian cinemas": where a filter looks. Empty when it has no region. */
+export function regionText(f: DiscoverFilter): string {
+  const made = countryName(f.originCountry);
+  if (made) return `made in ${made}`;
+  const a = f.availableIn;
+  if (a) {
+    const where = countryName(a.country) ?? a.country;
+    const services = a.providers.map((p) => p.name).filter(Boolean).join(', ');
+    return services ? `on ${services} in ${where}` : `streaming in ${where}`;
+  }
+  const shown = f.type === 'movie' ? countryName(f.releasedIn) : undefined;
+  return shown ? `released in ${shown}` : '';
+}
+
+export const lengthText = (f: DiscoverFilter): string =>
+  f.runtimeMin && f.runtimeMax ? `${f.runtimeMin}–${f.runtimeMax} min` : f.runtimeMin ? `${f.runtimeMin}+ min` : f.runtimeMax ? `up to ${f.runtimeMax} min` : '';
+
+const STATUS_LABEL = { returning: 'still running', ended: 'finished', canceled: 'cancelled' } as const;
+
 /** "Top rated Action & Science Fiction movies from 2010": what a filter row is called until renamed. */
 export function suggestTitle(f: DiscoverFilter, genres: Genre[]): string {
   const names = f.genres.map((id) => genres.find((g) => g.id === id)?.name).filter(Boolean);
@@ -23,7 +42,8 @@ export function suggestTitle(f: DiscoverFilter, genres: Genre[]): string {
   const lang = LANGUAGES.find((l) => l.code === f.language)?.name;
   const who = [f.people[0]?.name, f.companies[0]?.name, f.keywords[0]?.name].filter(Boolean)[0];
   const when = years(f);
-  return [SORT_LABEL[f.sort], lang, names.join(' & '), noun, who ? `· ${who}` : '', when ? `· ${when}` : ''].filter(Boolean).join(' ');
+  const status = f.type === 'tv' && f.status ? STATUS_LABEL[f.status] : '';
+  return [SORT_LABEL[f.sort], lang, names.join(' & '), noun, regionText(f), status, who ? `· ${who}` : '', when ? `· ${when}` : ''].filter(Boolean).join(' ');
 }
 
 /** Genre names for both kinds of title, loaded once and shared by every caller. */
@@ -50,6 +70,10 @@ export function describeSource(source: RailSource, genreName: (type: MediaType, 
         source.type === 'movie' ? 'Movies' : 'Series',
         source.genres.map((id) => genreName(source.type, id)).filter(Boolean).join(', '),
         lang,
+        regionText(source),
+        lengthText(source),
+        source.type === 'tv' && source.status ? STATUS_LABEL[source.status] : '',
+        (source.excludeGenres ?? []).map((id) => genreName(source.type, id)).filter(Boolean).map((n) => `no ${n}`).join(', '),
         [...source.companies, ...source.keywords, ...source.people].map((t) => t.name).filter(Boolean).join(', '),
         years(source),
         source.minRating ? `${source.minRating}+` : '',

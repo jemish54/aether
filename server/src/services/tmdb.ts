@@ -1,3 +1,4 @@
+import { MONETIZATION } from '@aether/shared';
 import type {
   DiscoverFilter,
   Episode,
@@ -6,6 +7,7 @@ import type {
   Genre,
   ListName,
   MediaType,
+  Provider,
   SeasonDetail,
   Settings,
   TitleDetail,
@@ -67,6 +69,8 @@ export class TmdbNotConfiguredError extends HttpError {
     super(503, 'TMDB_NOT_CONFIGURED', 'Add a TMDB API key in Settings to browse and search');
   }
 }
+
+const SERIES_STATUS = { returning: '0', ended: '3', canceled: '4' } as const;
 
 const LISTS: Record<ListName, { path: string; type: MediaType }> = {
   'trending-movies': { path: '/trending/movie/week', type: 'movie' },
@@ -154,23 +158,39 @@ export class TmdbClient {
   /** A saved discover query: genre, year, language, studio, keyword and person filters over all of TMDB. */
   async discover(f: DiscoverFilter, page = 1): Promise<TitleList> {
     const tv = f.type === 'tv';
-    const dateField = tv ? 'first_air_date' : 'primary_release_date';
-    const sort = f.sort === 'popular' ? 'popularity.desc' : f.sort === 'top-rated' ? 'vote_average.desc' : `${dateField}.desc`;
+    // A cinema release in one country has its own dates, so "newest" and the years follow that country's.
+    const dateField = tv ? 'first_air_date' : f.releasedIn ? 'release_date' : 'primary_release_date';
+    const sortField = tv ? 'first_air_date' : 'primary_release_date';
+    const sort = f.sort === 'popular' ? 'popularity.desc' : f.sort === 'top-rated' ? 'vote_average.desc' : `${sortField}.desc`;
     const ids = (tags: { id: number }[], sep: string) => (tags.length ? tags.map((t) => t.id).join(sep) : undefined);
     // "Newest" means out already, not announced; an explicit end year can only make that stricter.
     const today = new Date().toISOString().slice(0, 10);
     const endOfYear = f.yearTo ? `${f.yearTo}-12-31` : undefined;
     const lte = f.sort === 'newest' ? (endOfYear && endOfYear < today ? endOfYear : today) : endOfYear;
+    const where = f.availableIn;
+    const exclude = f.excludeGenres ?? [];
     const data = await this.get<RawPage>(`/discover/${f.type}`, {
       page,
       include_adult: 'false',
       sort_by: sort,
       with_genres: f.genres.length ? f.genres.join(',') : undefined,
+      without_genres: exclude.length ? exclude.join(',') : undefined,
       with_original_language: f.language ?? undefined,
+      with_origin_country: f.originCountry ?? undefined,
       with_companies: ids(f.companies, '|'),
       with_keywords: ids(f.keywords, '|'),
       // TMDB has no people filter for series.
       with_people: tv ? undefined : ids(f.people, ','),
+      // Theatrical (limited) or theatrical, in that country. Movies only.
+      region: !tv ? (f.releasedIn ?? undefined) : undefined,
+      with_release_type: !tv && f.releasedIn ? '2|3' : undefined,
+      // TMDB ignores the watch region unless a service or a way to watch comes with it, so "any" is spelled out.
+      watch_region: where?.country,
+      with_watch_providers: where ? ids(where.providers, '|') : undefined,
+      with_watch_monetization_types: where ? (where.kinds.length ? where.kinds : MONETIZATION).join('|') : undefined,
+      'with_runtime.gte': f.runtimeMin ?? undefined,
+      'with_runtime.lte': f.runtimeMax ?? undefined,
+      with_status: tv && f.status ? SERIES_STATUS[f.status] : undefined,
       [`${dateField}.gte`]: f.yearFrom ? `${f.yearFrom}-01-01` : undefined,
       [`${dateField}.lte`]: lte,
       'vote_average.gte': f.minRating ?? undefined,
@@ -209,6 +229,19 @@ export class TmdbClient {
       .slice(0, 100)
       .map((r) => summary(r, r.media_type as MediaType));
     return { name: raw.name?.trim() || `List ${id}`, page: 1, totalPages: 1, results };
+  }
+
+  /** The streaming services TMDB knows in a country, the biggest first. */
+  async providers(type: MediaType, region: string): Promise<Provider[]> {
+    const data = await this.get<{ results?: { provider_id: number; provider_name: string; logo_path?: string | null; display_priorities?: Record<string, number> }[] }>(
+      `/watch/providers/${type}`,
+      { watch_region: region },
+    );
+    return (data.results ?? [])
+      .map((r) => ({ id: r.provider_id, name: r.provider_name, logo: r.logo_path ?? null, rank: r.display_priorities?.[region] ?? 999 }))
+      .sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name))
+      .slice(0, 40)
+      .map(({ rank: _rank, ...p }) => p);
   }
 
   async genres(type: MediaType): Promise<Genre[]> {

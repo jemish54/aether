@@ -27,8 +27,43 @@ export const TagSchema = Type.Object({ id: Type.Integer({ minimum: 1 }), name: T
 export type Tag = Static<typeof TagSchema>;
 
 export const MAX_TAGS = 3;
+export const MAX_PROVIDERS = 5;
 const Tags = Type.Array(TagSchema, { maxItems: MAX_TAGS });
 const Year = Nullable(Type.Integer({ minimum: 1888, maximum: 2100 }));
+
+/** An ISO 3166-1 country code such as `IN`. */
+export const CountrySchema = Type.String({ pattern: '^[A-Z]{2}$' });
+
+/** How a streaming service offers a title. */
+export const MONETIZATION = ['flatrate', 'free', 'ads', 'rent', 'buy'] as const;
+export const MonetizationSchema = Type.Union([
+  Type.Literal('flatrate'),
+  Type.Literal('free'),
+  Type.Literal('ads'),
+  Type.Literal('rent'),
+  Type.Literal('buy'),
+]);
+export type Monetization = Static<typeof MonetizationSchema>;
+
+/** Titles you can watch in one country, optionally only on some services and only in some ways. */
+export const AvailabilitySchema = Type.Object(
+  {
+    country: CountrySchema,
+    /** Any one of these services; none means any service at all. */
+    providers: Type.Array(TagSchema, { maxItems: MAX_PROVIDERS }),
+    /** Any one of these ways to watch; none means any way. */
+    kinds: Type.Array(MonetizationSchema, { maxItems: MONETIZATION.length }),
+  },
+  Strict,
+);
+export type Availability = Static<typeof AvailabilitySchema>;
+
+/** Where a series is in its run. */
+export const SeriesStatusSchema = Type.Union([Type.Literal('returning'), Type.Literal('ended'), Type.Literal('canceled')]);
+export type SeriesStatus = Static<typeof SeriesStatusSchema>;
+
+// Null first, for the same serializer reason as `minRating`.
+const Minutes = Type.Union([Type.Null(), Type.Integer({ minimum: 1, maximum: 600 })]);
 
 export const DiscoverFilterSchema = Type.Object(
   {
@@ -49,6 +84,20 @@ export const DiscoverFilterSchema = Type.Object(
     keywords: Tags,
     /** Movies only: all of these people (cast or crew). */
     people: Tags,
+    // Everything below arrived later, so layouts saved before it have none of it.
+    /** Made in this country. */
+    originCountry: Type.Optional(Nullable(CountrySchema)),
+    /** Streamable (or rentable) in a country, optionally on certain services. */
+    availableIn: Type.Optional(Nullable(AvailabilitySchema)),
+    /** Movies only: released in cinemas in this country. */
+    releasedIn: Type.Optional(Nullable(CountrySchema)),
+    /** A movie's length, or a series' episode length, in minutes. */
+    runtimeMin: Type.Optional(Minutes),
+    runtimeMax: Type.Optional(Minutes),
+    /** Titles with any of these genres are left out. */
+    excludeGenres: Type.Optional(Type.Array(Type.Integer({ minimum: 1 }), { maxItems: 3 })),
+    /** Series only. */
+    status: Type.Optional(Nullable(SeriesStatusSchema)),
   },
   Strict,
 );
@@ -121,6 +170,10 @@ export const FindResultsSchema = Type.Object({
   results: Type.Array(Type.Object({ id: Type.Integer(), name: Type.String(), hint: Type.Union([Type.String(), Type.Null()]) })),
 });
 export type FindResults = Static<typeof FindResultsSchema>;
+
+export const ProviderSchema = Type.Object({ id: Type.Integer(), name: Type.String(), logo: Type.Union([Type.Null(), Type.String()]) });
+export const ProvidersSchema = Type.Object({ providers: Type.Array(ProviderSchema) });
+export type Provider = Static<typeof ProviderSchema>;
 
 export const GenreSchema = Type.Object({ id: Type.Integer(), name: Type.String() });
 export const GenresSchema = Type.Object({ genres: Type.Array(GenreSchema) });

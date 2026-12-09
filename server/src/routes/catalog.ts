@@ -1,14 +1,18 @@
 import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import { Type } from 'typebox';
 import {
+  CountrySchema,
   DiscoverSortSchema,
   FindKindSchema,
   FindResultsSchema,
   GenresSchema,
   ListNameSchema,
   MediaTypeSchema,
+  type Monetization,
+  ProvidersSchema,
   ScanResultSchema,
   SeasonDetailSchema,
+  SeriesStatusSchema,
   SiloLookupBodySchema,
   SiloLookupSchema,
   SiloSeriesSchema,
@@ -28,6 +32,8 @@ const CACHE = 'private, max-age=300';
 
 /** One to three comma-separated TMDB ids. */
 const IDS = '^\\d{1,9}(,\\d{1,9}){0,2}$';
+/** Up to five, for streaming services. */
+const IDS5 = '^\\d{1,9}(,\\d{1,9}){0,4}$';
 const ids = (list?: string): number[] => (list ? list.split(',').map(Number) : []);
 
 export const catalogRoutes: FastifyPluginAsyncTypebox<{ ctx: AppContext }> = async (app, { ctx }) => {
@@ -62,6 +68,16 @@ export const catalogRoutes: FastifyPluginAsyncTypebox<{ ctx: AppContext }> = asy
           companies: Type.Optional(Type.String({ pattern: IDS })),
           keywords: Type.Optional(Type.String({ pattern: IDS })),
           people: Type.Optional(Type.String({ pattern: IDS })),
+          excludeGenres: Type.Optional(Type.String({ pattern: IDS })),
+          originCountry: Type.Optional(CountrySchema),
+          // Streamable in this country, on any of `providers` (ids), in any of `kinds`.
+          availableIn: Type.Optional(CountrySchema),
+          providers: Type.Optional(Type.String({ pattern: IDS5 })),
+          kinds: Type.Optional(Type.String({ pattern: '^(flatrate|free|ads|rent|buy)(,(flatrate|free|ads|rent|buy)){0,4}$' })),
+          releasedIn: Type.Optional(CountrySchema),
+          runtimeMin: Type.Optional(Type.Integer({ minimum: 1, maximum: 600 })),
+          runtimeMax: Type.Optional(Type.Integer({ minimum: 1, maximum: 600 })),
+          status: Type.Optional(SeriesStatusSchema),
           page: Page,
         }),
         response: { 200: TitleListSchema },
@@ -83,6 +99,15 @@ export const catalogRoutes: FastifyPluginAsyncTypebox<{ ctx: AppContext }> = asy
           companies: ids(q.companies).map((id) => ({ id, name: '' })),
           keywords: ids(q.keywords).map((id) => ({ id, name: '' })),
           people: ids(q.people).map((id) => ({ id, name: '' })),
+          excludeGenres: ids(q.excludeGenres),
+          originCountry: q.originCountry ?? null,
+          availableIn: q.availableIn
+            ? { country: q.availableIn, providers: ids(q.providers).map((id) => ({ id, name: '' })), kinds: (q.kinds?.split(',') ?? []) as Monetization[] }
+            : null,
+          releasedIn: q.releasedIn ?? null,
+          runtimeMin: q.runtimeMin ?? null,
+          runtimeMax: q.runtimeMax ?? null,
+          status: q.status ?? null,
         },
         q.page,
       );
@@ -110,6 +135,21 @@ export const catalogRoutes: FastifyPluginAsyncTypebox<{ ctx: AppContext }> = asy
     async (req, reply) => {
       reply.header('cache-control', CACHE);
       return ctx.tmdb.userList(req.params.id);
+    },
+  );
+
+  app.get(
+    '/tmdb/providers/:type',
+    {
+      schema: {
+        params: Type.Object({ type: MediaTypeSchema }),
+        querystring: Type.Object({ region: CountrySchema }),
+        response: { 200: ProvidersSchema },
+      },
+    },
+    async (req, reply) => {
+      reply.header('cache-control', 'private, max-age=3600');
+      return { providers: await ctx.tmdb.providers(req.params.type, req.query.region) };
     },
   );
 

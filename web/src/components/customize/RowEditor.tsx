@@ -19,6 +19,8 @@ import { findQuery, genresQuery, homeQuery, railQuery, searchQuery, userListQuer
 import { img, tone } from '../../lib/format';
 import { suggestTitle, useListItems } from '../../lib/home';
 import { inputClass } from '../Field';
+import { Block, Segmented, type FilterPatch } from './fields';
+import { RegionFields, LengthFields } from './RegionFields';
 import { TINT } from './tints';
 
 export type BuilderKind = 'discover' | 'search' | 'tmdb-list' | 'custom';
@@ -28,9 +30,6 @@ export interface EditorResult {
   /** Absent when only the name changes (a chart, or a hand-picked list that edits itself). */
   source?: RailSource;
 }
-
-/** A change to the filter: a few fields, or a function of the latest filter (so quick taps never use a stale one). */
-type FilterPatch = Partial<DiscoverFilter> | ((f: DiscoverFilter) => Partial<DiscoverFilter>);
 
 const NOTHING: RailSource = { kind: 'custom', items: [] };
 const MIN_YEAR = 1888;
@@ -204,41 +203,6 @@ export function RowEditor({
   );
 }
 
-function Block({ label, htmlFor, hint, children }: { label: string; htmlFor?: string; hint?: string; children: React.ReactNode }) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      {htmlFor ? (
-        <label htmlFor={htmlFor} className="text-[13px] text-dim">
-          {label}
-        </label>
-      ) : (
-        <span className="text-[13px] text-dim">{label}</span>
-      )}
-      {children}
-      {hint && <p className="text-xs text-muted">{hint}</p>}
-    </div>
-  );
-}
-
-function Segmented<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: { value: T; label: string }[]; onChange: (v: T) => void }) {
-  return (
-    <div role="radiogroup" aria-label={label} className="flex gap-1 rounded-[10px] bg-sunken p-1 hairline">
-      {options.map((o) => (
-        <button
-          key={o.value}
-          type="button"
-          role="radio"
-          aria-checked={value === o.value}
-          onClick={() => onChange(o.value)}
-          className={`h-9 flex-1 rounded-lg px-3 text-[13px] transition-colors ${value === o.value ? 'bg-white/10 font-medium text-ink' : 'text-muted hover:text-ink'}`}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 function FilterFields({
   filter,
   genres,
@@ -259,8 +223,15 @@ function FilterFields({
   yearsOk: boolean;
 }) {
   const yearId = useId();
-  const toggle = (id: number) =>
-    patch((f) => ({ genres: f.genres.includes(id) ? f.genres.filter((g) => g !== id) : f.genres.length < 3 ? [...f.genres, id] : f.genres }));
+  // Tap once to include a genre, again to leave it out, a third time to clear it.
+  const cycle = (id: number) =>
+    patch((f) => {
+      const out = f.excludeGenres ?? [];
+      if (f.genres.includes(id)) return { genres: f.genres.filter((g) => g !== id), excludeGenres: out.length < 3 ? [...out, id] : out };
+      if (out.includes(id)) return { excludeGenres: out.filter((g) => g !== id) };
+      if (f.genres.length < 3) return { genres: [...f.genres, id] };
+      return out.length < 3 ? { excludeGenres: [...out, id] } : {};
+    });
   const tv = filter.type === 'tv';
   return (
     <>
@@ -272,8 +243,20 @@ function FilterFields({
             { value: 'movie', label: 'Movies' },
             { value: 'tv', label: 'Series' },
           ]}
-          // Movie and series genres have different ids, and series have no people filter.
-          onChange={(type) => patch({ type, genres: [], people: type === 'tv' ? [] : filter.people })}
+          // Movie and series genres, lengths and streaming services differ, and only movies have people and cinema releases.
+          onChange={(type) =>
+            patch((f) => ({
+              type,
+              genres: [],
+              excludeGenres: [],
+              people: type === 'tv' ? [] : f.people,
+              releasedIn: type === 'tv' ? null : f.releasedIn,
+              status: type === 'movie' ? null : f.status,
+              runtimeMin: null,
+              runtimeMax: null,
+              availableIn: f.availableIn ? { ...f.availableIn, providers: [] } : f.availableIn,
+            }))
+          }
         />
       </Block>
 
@@ -290,21 +273,29 @@ function FilterFields({
         />
       </Block>
 
+      <RegionFields filter={filter} patch={patch} />
+
       <fieldset className="flex flex-col gap-2">
         <legend className="mb-1.5 text-[13px] text-dim">
-          Genres <span className="text-muted">· up to 3, a title must match all</span>
+          Genres <span className="text-muted">· tap to include, tap again to leave out</span>
         </legend>
         <div className="flex flex-wrap gap-1.5">
           {genres.map((g) => {
-            const on = filter.genres.includes(g.id);
+            const state = filter.genres.includes(g.id) ? 'included' : (filter.excludeGenres ?? []).includes(g.id) ? 'left out' : 'off';
             return (
               <button
                 key={g.id}
                 type="button"
-                aria-pressed={on}
-                disabled={!on && filter.genres.length >= 3}
-                onClick={() => toggle(g.id)}
-                className={`h-8 rounded-full px-3 text-[13px] hairline transition-colors disabled:opacity-30 ${on ? 'border-accent/60 bg-accent/15 text-accent-soft' : 'text-silver hover:text-white'}`}
+                aria-pressed={state !== 'off'}
+                aria-label={`${g.name}, ${state === 'off' ? 'not set' : state}`}
+                onClick={() => cycle(g.id)}
+                className={`h-8 rounded-full px-3 text-[13px] hairline transition-colors ${
+                  state === 'included'
+                    ? 'border-accent/60 bg-accent/15 text-accent-soft'
+                    : state === 'left out'
+                      ? 'border-rose/50 bg-rose/10 text-rose line-through decoration-rose/60'
+                      : 'text-silver hover:text-white'
+                }`}
               >
                 {g.name}
               </button>
@@ -312,6 +303,7 @@ function FilterFields({
           })}
           {genres.length === 0 && <span className="text-[13px] text-muted">Loading genres…</span>}
         </div>
+        <p className="text-xs text-muted">Up to 3 included (a title must match all) and 3 left out.</p>
       </fieldset>
 
       <div className="grid grid-cols-2 gap-3">
@@ -348,6 +340,8 @@ function FilterFields({
           />
         </Block>
       </div>
+
+      <LengthFields filter={filter} patch={patch} />
 
       <TagPicker kind="company" label="Studios" hint="Any of these studios" tags={filter.companies} onChange={(companies) => patch({ companies })} />
       <TagPicker kind="keyword" label="Keywords" hint="Any of these themes, like “time travel”" tags={filter.keywords} onChange={(keywords) => patch({ keywords })} />

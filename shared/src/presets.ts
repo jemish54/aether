@@ -128,6 +128,24 @@ export const ROW_PRESETS: readonly RowPreset[] = [
   p('world-turkish-series', 'world', 'Turkish Series', 'Series in Turkish.', series({ language: 'tr' })),
   p('world-chinese-movies', 'world', 'Chinese Movies', 'Films in Mandarin.', movies({ language: 'zh', sort: 'top-rated' })),
 
+  // Regional rows: "popular" is TMDB's worldwide score, narrowed to what is made, shown or streamed there.
+  p('region-in-streaming-movies', 'world', 'Popular in India: Movies', 'Movies you can stream in India, most popular first.', movies({ availableIn: { country: 'IN', providers: [], kinds: ['flatrate', 'free', 'ads'] } })),
+  p('region-in-streaming-series', 'world', 'Popular in India: Series', 'Series you can stream in India, most popular first.', series({ availableIn: { country: 'IN', providers: [], kinds: ['flatrate', 'free', 'ads'] } })),
+  p('region-in-cinemas', 'world', 'New in Indian Cinemas', 'Films released in India, newest first.', movies({ releasedIn: 'IN', sort: 'newest' })),
+  p('region-made-in-india', 'world', 'Made in India', 'Films produced in India, in any language.', movies({ originCountry: 'IN' })),
+  p('region-made-in-india-series', 'world', 'Made in India: Series', 'Series produced in India, in any language.', series({ originCountry: 'IN' })),
+  p('region-tamil', 'world', 'Tamil Movies', 'Films in Tamil.', movies({ language: 'ta' })),
+  p('region-telugu', 'world', 'Telugu Movies', 'Films in Telugu.', movies({ language: 'te' })),
+  p('region-uk-streaming', 'world', 'Popular in the UK', 'Movies you can stream in the United Kingdom.', movies({ availableIn: { country: 'GB', providers: [], kinds: ['flatrate', 'free', 'ads'] } })),
+  p('region-us-streaming', 'world', 'Popular in the US', 'Movies you can stream in the United States.', movies({ availableIn: { country: 'US', providers: [], kinds: ['flatrate', 'free', 'ads'] } })),
+  p('world-british-series', 'world', 'British Series', 'Series made in the United Kingdom.', series({ originCountry: 'GB' })),
+
+  p('more-short-films', 'movie-genres', 'Quick Watches', 'Well-rated films under 90 minutes.', movies({ runtimeMax: 89, sort: 'top-rated' })),
+  p('more-epics', 'movie-genres', 'Epics', 'Well-rated films over 2 and a half hours.', movies({ runtimeMin: 150, sort: 'top-rated' })),
+  p('more-returning-series', 'tv-genres', 'Still Running', 'Series that are still on the air.', series({ status: 'returning' })),
+  p('more-finished-series', 'tv-genres', 'Finished Series', 'Complete series you can binge, best first.', series({ status: 'ended', sort: 'top-rated' })),
+  p('more-action-no-horror', 'moods', 'Action Without the Scares', 'Action films with no horror.', movies({ genres: [MOVIE.action], excludeGenres: [MOVIE.horror] })),
+
   p('decade-2020s', 'decades', 'Best of the 2020s', 'Top-rated films so far this decade.', movies({ sort: 'top-rated', yearFrom: 2020, yearTo: 2029 })),
   p('decade-2010s', 'decades', 'Best of the 2010s', 'Top-rated films, 2010 to 2019.', movies({ sort: 'top-rated', yearFrom: 2010, yearTo: 2019 })),
   p('decade-2000s', 'decades', 'Best of the 2000s', 'Top-rated films, 2000 to 2009.', movies({ sort: 'top-rated', yearFrom: 2000, yearTo: 2009 })),
@@ -150,3 +168,19 @@ export const LANGUAGES: readonly { code: string; name: string }[] = [
   { code: 'tr', name: 'Turkish' }, { code: 'zh', name: 'Chinese' }, { code: 'th', name: 'Thai' },
   { code: 'ru', name: 'Russian' }, { code: 'ta', name: 'Tamil' }, { code: 'te', name: 'Telugu' },
 ];
+
+/** The countries the region filter offers, by ISO 3166-1 code. */
+export const COUNTRIES: readonly { code: string; name: string }[] = [
+  ['AR', 'Argentina'], ['AU', 'Australia'], ['AT', 'Austria'], ['BD', 'Bangladesh'], ['BE', 'Belgium'], ['BR', 'Brazil'],
+  ['CA', 'Canada'], ['CL', 'Chile'], ['CN', 'China'], ['CO', 'Colombia'], ['CZ', 'Czechia'], ['DK', 'Denmark'],
+  ['EG', 'Egypt'], ['FI', 'Finland'], ['FR', 'France'], ['DE', 'Germany'], ['GR', 'Greece'], ['HK', 'Hong Kong'],
+  ['HU', 'Hungary'], ['IN', 'India'], ['ID', 'Indonesia'], ['IE', 'Ireland'], ['IL', 'Israel'], ['IT', 'Italy'],
+  ['JP', 'Japan'], ['MY', 'Malaysia'], ['MX', 'Mexico'], ['NP', 'Nepal'], ['NL', 'Netherlands'], ['NZ', 'New Zealand'],
+  ['NG', 'Nigeria'], ['NO', 'Norway'], ['PK', 'Pakistan'], ['PE', 'Peru'], ['PH', 'Philippines'], ['PL', 'Poland'],
+  ['PT', 'Portugal'], ['RO', 'Romania'], ['RU', 'Russia'], ['SA', 'Saudi Arabia'], ['SG', 'Singapore'], ['ZA', 'South Africa'],
+  ['KR', 'South Korea'], ['ES', 'Spain'], ['LK', 'Sri Lanka'], ['SE', 'Sweden'], ['CH', 'Switzerland'], ['TW', 'Taiwan'],
+  ['TH', 'Thailand'], ['TR', 'Türkiye'], ['UA', 'Ukraine'], ['AE', 'United Arab Emirates'], ['GB', 'United Kingdom'],
+  ['US', 'United States'], ['VN', 'Vietnam'],
+].map(([code, name]) => ({ code: code!, name: name! }));
+
+export const countryName = (code: string | null | undefined): string | undefined => COUNTRIES.find((c) => c.code === code)?.name;

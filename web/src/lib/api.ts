@@ -4,6 +4,7 @@ import type {
   FindKind,
   FindResults,
   Genre,
+  Provider,
   Health,
   HomeLayout,
   RailSource,
@@ -95,6 +96,17 @@ const discoverParams = (f: DiscoverFilter): string => {
   if (f.yearTo !== null) q.set('yearTo', String(f.yearTo));
   if (f.minRating !== null) q.set('minRating', String(f.minRating));
   if (f.language !== null) q.set('language', f.language);
+  if (f.excludeGenres?.length) q.set('excludeGenres', f.excludeGenres.join(','));
+  if (f.originCountry) q.set('originCountry', f.originCountry);
+  if (f.availableIn) {
+    q.set('availableIn', f.availableIn.country);
+    ids('providers', f.availableIn.providers);
+    if (f.availableIn.kinds.length) q.set('kinds', f.availableIn.kinds.join(','));
+  }
+  if (f.type === 'movie' && f.releasedIn) q.set('releasedIn', f.releasedIn);
+  if (f.runtimeMin) q.set('runtimeMin', String(f.runtimeMin));
+  if (f.runtimeMax) q.set('runtimeMax', String(f.runtimeMax));
+  if (f.type === 'tv' && f.status) q.set('status', f.status);
   return q.toString();
 };
 
@@ -112,6 +124,15 @@ export const userListQuery = (id: number | null) =>
     enabled: id !== null,
     staleTime: TEN_MIN,
     retry: false,
+  });
+
+/** The streaming services in a country, the biggest first. */
+export const providersQuery = (type: MediaType, region: string | null) =>
+  queryOptions({
+    queryKey: ['tmdb', 'providers', type, region],
+    queryFn: async () => (await api<{ providers: Provider[] }>(`/tmdb/providers/${type}?region=${region}`)).providers,
+    enabled: region !== null,
+    staleTime: 60 * 60_000,
   });
 
 export const genresQuery = (type: MediaType) =>

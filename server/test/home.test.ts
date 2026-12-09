@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DEFAULT_HOME_RAILS, HomeRailSchema, LANGUAGES, PRESET_CATEGORIES, ROW_PRESETS, emptyFilter, parseTmdbListId } from '@aether/shared';
+import { COUNTRIES, DEFAULT_HOME_RAILS, HomeRailSchema, LANGUAGES, PRESET_CATEGORIES, ROW_PRESETS, emptyFilter, parseTmdbListId } from '@aether/shared';
 import Value from 'typebox/value';
 import { fakeUpstream, makeApp } from './helpers.js';
 
@@ -21,6 +21,13 @@ async function fakeTmdb() {
       results: [{ id: 27205, title: 'Inception', release_date: '2010-07-15', vote_average: 8.4, vote_count: 30000, poster_path: '/i.jpg' }],
     }));
     f.get('/discover/tv', async () => ({ page: 1, total_pages: 1, results: [] }));
+    f.get('/watch/providers/movie', async () => ({
+      results: [
+        { provider_id: 119, provider_name: 'Prime Video', logo_path: '/p.jpg', display_priorities: { IN: 2, US: 1 } },
+        { provider_id: 8, provider_name: 'Netflix', logo_path: '/n.jpg', display_priorities: { IN: 1 } },
+        { provider_id: 99, provider_name: 'Obscure', logo_path: null },
+      ],
+    }));
     f.get('/genre/movie/list', async () => ({ genres: [{ id: 28, name: 'Action' }, { id: 878, name: 'Science Fiction' }] }));
     f.get('/search/company', async () => ({ results: [{ id: 420, name: 'Marvel Studios' }] }));
     f.get('/search/person', async () => ({ results: [{ id: 6193, name: 'Leonardo DiCaprio', known_for_department: 'Acting' }] }));
@@ -134,6 +141,68 @@ test('a hand-made list keeps a TMDB snapshot, ignores repeats, and removes title
   assert.equal(res.json().error.code, 'LIST_NOT_FOUND');
 });
 
+test('discover passes region, availability, length and exclusion filters to TMDB', async (ctx) => {
+  const tmdb = await fakeTmdb();
+  const t = await makeApp({ TMDB_API_KEY: KEY, TMDB_API_BASE: tmdb.url });
+  ctx.after(() => Promise.all([t.close(), tmdb.close()]));
+  const q = () => tmdb.queries['/discover/movie']!;
+
+  let res = await t.app.inject({ url: '/api/tmdb/discover?type=movie&originCountry=IN&excludeGenres=27,53&runtimeMin=90&runtimeMax=150' });
+  assert.equal(res.statusCode, 200);
+  assert.equal(q().with_origin_country, 'IN');
+  assert.equal(q().without_genres, '27,53');
+  assert.equal(q()['with_runtime.gte'], '90');
+  assert.equal(q()['with_runtime.lte'], '150');
+  assert.equal(q().watch_region, undefined, 'no availability unless asked');
+  assert.equal(q().region, undefined);
+
+  await t.app.inject({ url: '/api/tmdb/discover?type=movie&availableIn=IN&providers=8,119&kinds=flatrate,free' });
+  assert.equal(q().watch_region, 'IN');
+  assert.equal(q().with_watch_providers, '8|119', 'any of the services');
+  assert.equal(q().with_watch_monetization_types, 'flatrate|free');
+
+  await t.app.inject({ url: '/api/tmdb/discover?type=movie&availableIn=IN' });
+  assert.equal(q().with_watch_providers, undefined);
+  assert.equal(q().with_watch_monetization_types, 'flatrate|free|ads|rent|buy', 'a region alone means any way to watch, or TMDB ignores it');
+
+  await t.app.inject({ url: '/api/tmdb/discover?type=movie&releasedIn=IN&sort=newest&yearFrom=2024' });
+  assert.equal(q().region, 'IN');
+  assert.equal(q().with_release_type, '2|3');
+  assert.equal(q()['release_date.gte'], '2024-01-01', 'years follow the cinema release in that country');
+  assert.equal(q().sort_by, 'primary_release_date.desc');
+
+  await t.app.inject({ url: '/api/tmdb/discover?type=tv&releasedIn=IN&status=returning&originCountry=GB' });
+  const tv = tmdb.queries['/discover/tv']!;
+  assert.equal(tv.with_status, '0');
+  assert.equal(tv.with_origin_country, 'GB');
+  assert.equal(tv.region, undefined, 'cinema releases are for movies only');
+  assert.equal(tv.with_release_type, undefined);
+
+  for (const bad of ['originCountry=india', 'originCountry=in', 'availableIn=IN&kinds=bogus', 'runtimeMin=0', 'status=paused', 'providers=1,2,3,4,5,6']) {
+    assert.equal((await t.app.inject({ url: `/api/tmdb/discover?type=movie&${bad}` })).statusCode, 400, bad);
+  }
+
+  res = await t.app.inject({ url: '/api/tmdb/providers/movie?region=IN' });
+  assert.deepEqual(res.json().providers.map((p: { name: string }) => p.name), ['Netflix', 'Prime Video', 'Obscure'], 'biggest in that country first');
+  assert.equal(tmdb.queries['/watch/providers/movie']!.watch_region, 'IN');
+  assert.equal((await t.app.inject({ url: '/api/tmdb/providers/movie?region=india' })).statusCode, 400);
+});
+
+test('rows saved before the region filters still load, and new ones round-trip', async (ctx) => {
+  const t = await makeApp();
+  ctx.after(() => t.close());
+  const old = { id: 'old', title: 'Old', hidden: false, source: { kind: 'discover', ...emptyFilter('movie'), genres: [28] } };
+  const where = { kind: 'discover', ...emptyFilter('movie'), availableIn: { country: 'IN', providers: [{ id: 8, name: 'Netflix' }], kinds: ['flatrate'] }, excludeGenres: [27], runtimeMax: 89, runtimeMin: null };
+  const fresh = { id: 'in', title: 'India', hidden: false, source: where };
+  const res = await t.app.inject({ method: 'PUT', url: '/api/home', payload: { rails: [old, fresh] } });
+  assert.equal(res.statusCode, 200, res.body);
+  const back = (await t.app.inject({ url: '/api/home' })).json();
+  assert.deepEqual(back.rails[1].source.availableIn, where.availableIn);
+  assert.equal(back.rails[1].source.runtimeMin, null, 'a null stays null');
+  assert.equal(back.rails[1].source.runtimeMax, 89);
+  assert.equal((await t.app.inject({ method: 'PUT', url: '/api/home', payload: { rails: [{ ...fresh, source: { ...where, availableIn: { ...where.availableIn, country: 'India' } } }] } })).statusCode, 400);
+});
+
 test('discover passes the filters to TMDB', async (ctx) => {
   const tmdb = await fakeTmdb();
   const t = await makeApp({ TMDB_API_KEY: KEY, TMDB_API_BASE: tmdb.url });
@@ -229,6 +298,7 @@ test('every row preset is valid, uniquely named, and filed under a real category
   const ids = new Set<string>();
   const categories = new Set<string>(PRESET_CATEGORIES.map((c) => c.id));
   const languages = new Set(LANGUAGES.map((l) => l.code));
+  const countries = new Set(COUNTRIES.map((c) => c.code));
   assert.ok(ROW_PRESETS.length >= 60, 'a generous catalogue');
   for (const preset of ROW_PRESETS) {
     assert.ok(!ids.has(preset.id), `duplicate preset id ${preset.id}`);
@@ -238,6 +308,12 @@ test('every row preset is valid, uniquely named, and filed under a real category
     const rail = { id: preset.id, title: preset.title, hidden: false, source: preset.source };
     assert.ok(Value.Check(HomeRailSchema, rail), `${preset.id} is not a valid row`);
     if (preset.source.kind === 'discover' && preset.source.language) assert.ok(languages.has(preset.source.language), `${preset.id}: language not offered in the editor`);
+    if (preset.source.kind === 'discover') {
+      for (const code of [preset.source.originCountry, preset.source.releasedIn, preset.source.availableIn?.country]) {
+        if (code) assert.ok(countries.has(code), `${preset.id}: country ${code} not offered in the editor`);
+      }
+      if (preset.source.releasedIn || preset.source.status) assert.equal(preset.source.type, preset.source.releasedIn ? 'movie' : 'tv', `${preset.id}: filter does not apply to this type`);
+    }
   }
   // The default layout is made of presets, so a fresh install shows them as already added.
   for (const rail of DEFAULT_HOME_RAILS) assert.deepEqual(ROW_PRESETS.find((p) => p.id === rail.id)?.source, rail.source);
