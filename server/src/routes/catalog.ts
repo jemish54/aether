@@ -1,6 +1,10 @@
 import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import { Type } from 'typebox';
 import {
+  DiscoverSortSchema,
+  FindKindSchema,
+  FindResultsSchema,
+  GenresSchema,
   ListNameSchema,
   MediaTypeSchema,
   ScanResultSchema,
@@ -10,6 +14,7 @@ import {
   SiloSeriesSchema,
   TitleDetailSchema,
   TitleListSchema,
+  UserListSchema,
 } from '@aether/shared';
 import type { AppContext } from '../context.js';
 import { HttpError } from '../lib/http.js';
@@ -20,6 +25,10 @@ const Page = Type.Optional(Type.Integer({ minimum: 1, maximum: 500, default: 1 }
 
 /** Browser-side caching for TMDB data: short, since the server cache does the heavy lifting. */
 const CACHE = 'private, max-age=300';
+
+/** One to three comma-separated TMDB ids. */
+const IDS = '^\\d{1,9}(,\\d{1,9}){0,2}$';
+const ids = (list?: string): number[] => (list ? list.split(',').map(Number) : []);
 
 export const catalogRoutes: FastifyPluginAsyncTypebox<{ ctx: AppContext }> = async (app, { ctx }) => {
   app.get(
@@ -34,6 +43,82 @@ export const catalogRoutes: FastifyPluginAsyncTypebox<{ ctx: AppContext }> = asy
     async (req, reply) => {
       reply.header('cache-control', CACHE);
       return ctx.tmdb.list(req.params.list, req.query.page);
+    },
+  );
+
+  app.get(
+    '/tmdb/discover',
+    {
+      schema: {
+        querystring: Type.Object({
+          type: MediaTypeSchema,
+          // Up to three comma-separated genre ids.
+          genres: Type.Optional(Type.String({ pattern: IDS })),
+          sort: Type.Optional(DiscoverSortSchema),
+          yearFrom: Type.Optional(Type.Integer({ minimum: 1888, maximum: 2100 })),
+          yearTo: Type.Optional(Type.Integer({ minimum: 1888, maximum: 2100 })),
+          minRating: Type.Optional(Type.Number({ minimum: 0, maximum: 10 })),
+          language: Type.Optional(Type.String({ pattern: '^[a-z]{2}$' })),
+          companies: Type.Optional(Type.String({ pattern: IDS })),
+          keywords: Type.Optional(Type.String({ pattern: IDS })),
+          people: Type.Optional(Type.String({ pattern: IDS })),
+          page: Page,
+        }),
+        response: { 200: TitleListSchema },
+      },
+    },
+    async (req, reply) => {
+      const q = req.query;
+      reply.header('cache-control', CACHE);
+      return ctx.tmdb.discover(
+        {
+          type: q.type,
+          genres: ids(q.genres),
+          sort: q.sort ?? 'popular',
+          yearFrom: q.yearFrom ?? null,
+          yearTo: q.yearTo ?? null,
+          minRating: q.minRating ?? null,
+          language: q.language ?? null,
+          // Only ids matter for fetching; names are for the editor.
+          companies: ids(q.companies).map((id) => ({ id, name: '' })),
+          keywords: ids(q.keywords).map((id) => ({ id, name: '' })),
+          people: ids(q.people).map((id) => ({ id, name: '' })),
+        },
+        q.page,
+      );
+    },
+  );
+
+  app.get(
+    '/tmdb/find/:kind',
+    {
+      schema: {
+        params: Type.Object({ kind: FindKindSchema }),
+        querystring: Type.Object({ q: Type.String({ minLength: 2, maxLength: 80 }) }),
+        response: { 200: FindResultsSchema },
+      },
+    },
+    async (req, reply) => {
+      reply.header('cache-control', CACHE);
+      return { results: await ctx.tmdb.find(req.params.kind, req.query.q.trim()) };
+    },
+  );
+
+  app.get(
+    '/tmdb/user-lists/:id',
+    { schema: { params: Type.Object({ id: Id }), response: { 200: UserListSchema } } },
+    async (req, reply) => {
+      reply.header('cache-control', CACHE);
+      return ctx.tmdb.userList(req.params.id);
+    },
+  );
+
+  app.get(
+    '/tmdb/genres/:type',
+    { schema: { params: Type.Object({ type: MediaTypeSchema }), response: { 200: GenresSchema } } },
+    async (req, reply) => {
+      reply.header('cache-control', 'private, max-age=3600');
+      return { genres: await ctx.tmdb.genres(req.params.type) };
     },
   );
 

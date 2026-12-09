@@ -2,6 +2,7 @@ import { useCallback, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { Check } from 'lucide-react';
+import { AddToList } from '../components/AddToList';
 import { Chip } from '../components/Chip';
 import { EpisodeList, EpisodeListSkeleton } from '../components/EpisodeList';
 import { QueueSeason } from '../components/QueueSeason';
@@ -86,6 +87,7 @@ function SeriesPage() {
       <title>{`${detail.title} · Aether`}</title>
       <TitleHero
         detail={detail}
+        actions={<AddToList type="tv" tmdbId={id} />}
         silo={
           siloCount > 0 ? (
             <Chip variant="mint">

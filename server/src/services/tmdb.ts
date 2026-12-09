@@ -1,5 +1,9 @@
 import type {
+  DiscoverFilter,
   Episode,
+  FindKind,
+  FindResults,
+  Genre,
   ListName,
   MediaType,
   SeasonDetail,
@@ -7,8 +11,9 @@ import type {
   TitleDetail,
   TitleList,
   TitleSummary,
+  UserList,
 } from '@aether/shared';
-import { HttpError, requestJson } from '../lib/http.js';
+import { HttpError, UpstreamError, requestJson } from '../lib/http.js';
 import { TtlCache } from '../lib/lru.js';
 import { TMDB_API, tmdbAuth, withQuery } from './upstreams.js';
 
@@ -63,11 +68,17 @@ export class TmdbNotConfiguredError extends HttpError {
   }
 }
 
-const LISTS: Record<ListName, string> = {
-  'trending-movies': '/trending/movie/week',
-  'trending-tv': '/trending/tv/week',
-  'popular-movies': '/movie/popular',
-  'popular-tv': '/tv/popular',
+const LISTS: Record<ListName, { path: string; type: MediaType }> = {
+  'trending-movies': { path: '/trending/movie/week', type: 'movie' },
+  'trending-tv': { path: '/trending/tv/week', type: 'tv' },
+  'popular-movies': { path: '/movie/popular', type: 'movie' },
+  'popular-tv': { path: '/tv/popular', type: 'tv' },
+  'top-rated-movies': { path: '/movie/top_rated', type: 'movie' },
+  'top-rated-tv': { path: '/tv/top_rated', type: 'tv' },
+  'now-playing': { path: '/movie/now_playing', type: 'movie' },
+  upcoming: { path: '/movie/upcoming', type: 'movie' },
+  'airing-today': { path: '/tv/airing_today', type: 'tv' },
+  'on-the-air': { path: '/tv/on_the_air', type: 'tv' },
 };
 
 const year = (date?: string | null): string | null => (date && /^\d{4}/.test(date) ? date.slice(0, 4) : null);
@@ -120,8 +131,8 @@ export class TmdbClient {
   }
 
   async list(name: ListName, page = 1): Promise<TitleList> {
-    const type: MediaType = name.endsWith('-tv') ? 'tv' : 'movie';
-    const data = await this.get<RawPage>(LISTS[name], { page });
+    const { path, type } = LISTS[name];
+    const data = await this.get<RawPage>(path, { page });
     return {
       page: data.page,
       totalPages: Math.min(data.total_pages, 500),
@@ -138,6 +149,71 @@ export class TmdbClient {
         .filter((r) => r.media_type === 'movie' || r.media_type === 'tv')
         .map((r) => summary(r, r.media_type as MediaType)),
     };
+  }
+
+  /** A saved discover query: genre, year, language, studio, keyword and person filters over all of TMDB. */
+  async discover(f: DiscoverFilter, page = 1): Promise<TitleList> {
+    const tv = f.type === 'tv';
+    const dateField = tv ? 'first_air_date' : 'primary_release_date';
+    const sort = f.sort === 'popular' ? 'popularity.desc' : f.sort === 'top-rated' ? 'vote_average.desc' : `${dateField}.desc`;
+    const ids = (tags: { id: number }[], sep: string) => (tags.length ? tags.map((t) => t.id).join(sep) : undefined);
+    // "Newest" means out already, not announced; an explicit end year can only make that stricter.
+    const today = new Date().toISOString().slice(0, 10);
+    const endOfYear = f.yearTo ? `${f.yearTo}-12-31` : undefined;
+    const lte = f.sort === 'newest' ? (endOfYear && endOfYear < today ? endOfYear : today) : endOfYear;
+    const data = await this.get<RawPage>(`/discover/${f.type}`, {
+      page,
+      include_adult: 'false',
+      sort_by: sort,
+      with_genres: f.genres.length ? f.genres.join(',') : undefined,
+      with_original_language: f.language ?? undefined,
+      with_companies: ids(f.companies, '|'),
+      with_keywords: ids(f.keywords, '|'),
+      // TMDB has no people filter for series.
+      with_people: tv ? undefined : ids(f.people, ','),
+      [`${dateField}.gte`]: f.yearFrom ? `${f.yearFrom}-01-01` : undefined,
+      [`${dateField}.lte`]: lte,
+      'vote_average.gte': f.minRating ?? undefined,
+      // Without a vote floor, "top rated" is a page of titles with one 10/10 vote and "newest" is unrated noise.
+      'vote_count.gte': f.sort === 'top-rated' ? 300 : f.sort === 'newest' ? 20 : undefined,
+    });
+    return {
+      page: data.page,
+      totalPages: Math.min(data.total_pages, 500),
+      results: data.results.map((r) => summary(r, f.type)),
+    };
+  }
+
+  /** Name lookup for the filter editor: studios, keywords and people matching what was typed. */
+  async find(kind: FindKind, query: string): Promise<FindResults['results']> {
+    const data = await this.get<{ results: { id: number; name: string; known_for_department?: string }[] }>(`/search/${kind}`, {
+      query,
+      include_adult: 'false',
+    });
+    return data.results.slice(0, 8).map((r) => ({ id: r.id, name: r.name, hint: r.known_for_department ?? null }));
+  }
+
+  /** A public list on themoviedb.org: its name and its movies and series (people and episodes are skipped). */
+  async userList(id: number): Promise<UserList> {
+    let raw: { name?: string; items?: RawTitle[] };
+    try {
+      raw = await this.get<{ name?: string; items?: RawTitle[] }>(`/list/${id}`);
+    } catch (err) {
+      if (err instanceof UpstreamError && err.status === 404) {
+        throw new HttpError(404, 'LIST_NOT_FOUND', `TMDB has no public list ${id}`);
+      }
+      throw err;
+    }
+    const results = (raw.items ?? [])
+      .filter((r) => r.media_type === 'movie' || r.media_type === 'tv')
+      .slice(0, 100)
+      .map((r) => summary(r, r.media_type as MediaType));
+    return { name: raw.name?.trim() || `List ${id}`, page: 1, totalPages: 1, results };
+  }
+
+  async genres(type: MediaType): Promise<Genre[]> {
+    const data = await this.get<{ genres?: Genre[] }>(`/genre/${type}/list`);
+    return (data.genres ?? []).map((g) => ({ id: g.id, name: g.name }));
   }
 
   async detail(type: MediaType, id: number): Promise<TitleDetail> {

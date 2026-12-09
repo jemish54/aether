@@ -5,12 +5,12 @@ import { img, runtime } from '../lib/format';
 import { Chip } from './Chip';
 import { Artwork } from './Poster';
 
-export function TitleHero({ detail, silo }: { detail: TitleDetail; silo?: React.ReactNode }) {
+export function TitleHero({ detail, silo, actions }: { detail: TitleDetail; silo?: React.ReactNode; actions?: React.ReactNode }) {
   const [more, setMore] = useState(false);
   const backdrop = img(detail.backdrop, 'w1280');
   const seasons = detail.seasons.filter((s) => s.number > 0).length;
   return (
-    <section className="relative overflow-hidden border-b border-hairline bg-sunken">
+    <section className="relative border-b border-hairline bg-sunken">
       {backdrop && (
         <img src={backdrop} alt="" aria-hidden="true" className="absolute inset-0 size-full object-cover object-top opacity-45" />
       )}
@@ -48,6 +48,7 @@ export function TitleHero({ detail, silo }: { detail: TitleDetail; silo?: React.
             </div>
           )}
           {detail.genres.length > 0 && <p className="font-mono text-xs text-muted">{detail.genres.join(' · ')}</p>}
+          {actions}
         </div>
       </div>
     </section>

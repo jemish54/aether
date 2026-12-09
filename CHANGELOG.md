@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A home page you arrange yourself.** **Customize** opens a panel beside the page (a sheet on phones) while the page updates live behind it. Everything saves as you go, and removing a row or resetting offers **Undo**.
+  - **Your rows:** drag rows into order (touch and keyboard work too), hide or show them, rename them, edit them or remove them. Hovering a row in the panel lights it up on the page.
+  - **Add rows:** 76 ready-made rows in eight categories (popular, charts, now showing, moods, movie genres, series genres, around the world, decades), with search, category filters and cover cards that show a fan of the row's posters. Rows already on your page show a tick; the tick removes them.
+  - **Build your own:** a *filter* row (movies or series, up to three genres, order, a year range, original language, rating floor, any of several studios or keywords, and people for movies, with name suggestions from TMDB and a live preview), a *search* row, a public *TMDB list* by link or number, or a *hand-picked* row you fill from a search box in the panel.
+  - **Add to list** on every movie and series page puts a title in any hand-picked row or starts a new one.
+  - Rows live in `/app/data/home.json`. New TMDB charts: top rated, in theatres, coming soon, airing today and on the air.
 - **Progressive Web App (PWA)** support: web app manifest (`manifest.webmanifest`), resized `192 px`, `512 px`, maskable and Apple touch icons, iOS standalone metadata, safe-area inset padding, a header/Settings install option, and a service worker (`sw.js`) that caches the app shell and hashed assets while keeping `/api/*` requests strictly network-only.
 - Text cut to fit is never lost: release names, titles, file names, save paths, source
   addresses and source errors get a **more** control when they don't fit. It unfolds the full

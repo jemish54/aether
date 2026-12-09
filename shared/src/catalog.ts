@@ -68,6 +68,12 @@ export const ListNameSchema = Type.Union([
   Type.Literal('trending-tv'),
   Type.Literal('popular-movies'),
   Type.Literal('popular-tv'),
+  Type.Literal('top-rated-movies'),
+  Type.Literal('top-rated-tv'),
+  Type.Literal('now-playing'),
+  Type.Literal('upcoming'),
+  Type.Literal('airing-today'),
+  Type.Literal('on-the-air'),
 ]);
 export type ListName = Static<typeof ListNameSchema>;
 

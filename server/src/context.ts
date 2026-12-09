@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { join } from 'node:path';
 import type { Settings } from '@aether/shared';
+import { HomeStore } from './config/home.js';
 import { ConfigStore, defaultsFromEnv } from './config/store.js';
 import type { Env } from './env.js';
 import { MAX_CONCURRENT_PROVIDERS } from './plugins/runner.js';
@@ -19,6 +20,7 @@ export interface AppEvents {
 export interface AppContext {
   env: Env;
   config: ConfigStore;
+  home: HomeStore;
   plugins: PluginRegistry;
   tmdb: TmdbClient;
   silo: SiloService;
@@ -31,6 +33,7 @@ export interface AppContext {
 
 export async function createContext(env: Env, envVars: Record<string, string | undefined> = process.env): Promise<AppContext> {
   const config = await ConfigStore.open(join(env.dataDir, 'config.json'), defaultsFromEnv(envVars));
+  const home = await HomeStore.open(join(env.dataDir, 'home.json'));
   const plugins = await PluginRegistry.open(env.dataDir, config);
   const settings = () => config.settings;
   const tmdb = new TmdbClient(settings, envVars.TMDB_API_BASE?.replace(/\/+$/, '') || TMDB_API);
@@ -45,5 +48,5 @@ export async function createContext(env: Env, envVars: Record<string, string | u
   });
   const concurrency = Number.parseInt(envVars.PROVIDER_CONCURRENCY ?? '', 10);
   const providerConcurrency = Number.isInteger(concurrency) && concurrency >= 1 && concurrency <= 512 ? concurrency : MAX_CONCURRENT_PROVIDERS;
-  return { env, config, plugins, tmdb, silo, gopeed, transfers, events, providerConcurrency };
+  return { env, config, home, plugins, tmdb, silo, gopeed, transfers, events, providerConcurrency };
 }

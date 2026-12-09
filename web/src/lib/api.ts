@@ -1,6 +1,12 @@
 import type {
   ApiError,
+  DiscoverFilter,
+  FindKind,
+  FindResults,
+  Genre,
   Health,
+  HomeLayout,
+  RailSource,
   ListName,
   MediaType,
   PluginsState,
@@ -11,6 +17,7 @@ import type {
   TitleDetail,
   TitleList,
   Transfers,
+  UserList,
 } from '@aether/shared';
 import { libraryKey } from '@aether/shared';
 import { keepPreviousData, queryOptions } from '@tanstack/react-query';
@@ -69,6 +76,83 @@ export const listQuery = (name: ListName) =>
     queryKey: ['tmdb', 'list', name],
     queryFn: () => api<TitleList>(`/tmdb/lists/${name}`),
     staleTime: TEN_MIN,
+  });
+
+export const homeQuery = queryOptions({
+  queryKey: ['home'],
+  queryFn: () => api<HomeLayout>('/home'),
+  staleTime: 60_000,
+});
+
+const discoverParams = (f: DiscoverFilter): string => {
+  const q = new URLSearchParams({ type: f.type, sort: f.sort });
+  const ids = (key: string, tags: readonly { id: number }[]) => tags.length && q.set(key, tags.map((t) => t.id).join(','));
+  ids('genres', f.genres.map((id) => ({ id })));
+  ids('companies', f.companies);
+  ids('keywords', f.keywords);
+  if (f.type === 'movie') ids('people', f.people);
+  if (f.yearFrom !== null) q.set('yearFrom', String(f.yearFrom));
+  if (f.yearTo !== null) q.set('yearTo', String(f.yearTo));
+  if (f.minRating !== null) q.set('minRating', String(f.minRating));
+  if (f.language !== null) q.set('language', f.language);
+  return q.toString();
+};
+
+export const discoverQuery = (f: DiscoverFilter) =>
+  queryOptions({
+    queryKey: ['tmdb', 'discover', discoverParams(f)],
+    queryFn: () => api<TitleList>(`/tmdb/discover?${discoverParams(f)}`),
+    staleTime: TEN_MIN,
+  });
+
+export const userListQuery = (id: number | null) =>
+  queryOptions({
+    queryKey: ['tmdb', 'user-list', id],
+    queryFn: () => api<UserList>(`/tmdb/user-lists/${id}`),
+    enabled: id !== null,
+    staleTime: TEN_MIN,
+    retry: false,
+  });
+
+export const genresQuery = (type: MediaType) =>
+  queryOptions({
+    queryKey: ['tmdb', 'genres', type],
+    queryFn: async () => (await api<{ genres: Genre[] }>(`/tmdb/genres/${type}`)).genres,
+    staleTime: 60 * 60_000,
+  });
+
+/** The titles behind a row. A hand-made list carries its own and never asks TMDB. */
+export const railQuery = (source: RailSource) =>
+  queryOptions({
+    queryKey: ['tmdb', 'rail', source.kind === 'custom' ? 'custom' : source],
+    queryFn: (): Promise<TitleList> => {
+      switch (source.kind) {
+        case 'builtin':
+          return api<TitleList>(`/tmdb/lists/${source.list}`);
+        case 'discover':
+          return api<TitleList>(`/tmdb/discover?${discoverParams(source)}`);
+        case 'search':
+          return api<TitleList>(`/tmdb/search?q=${encodeURIComponent(source.query)}`);
+        case 'tmdb-list':
+          return api<UserList>(`/tmdb/user-lists/${source.listId}`);
+        case 'custom':
+          return Promise.resolve({ page: 1, totalPages: 1, results: [] });
+      }
+    },
+    enabled: source.kind !== 'custom',
+    staleTime: TEN_MIN,
+    retry: false,
+  });
+
+/** Studio, keyword or person suggestions for what was typed. */
+export const findQuery = (kind: FindKind, q: string) =>
+  queryOptions({
+    queryKey: ['tmdb', 'find', kind, q],
+    queryFn: async () => (await api<FindResults>(`/tmdb/find/${kind}?q=${encodeURIComponent(q)}`)).results,
+    enabled: q.length >= 2,
+    staleTime: TEN_MIN,
+    placeholderData: keepPreviousData,
+    retry: false,
   });
 
 export const searchQuery = (q: string) =>

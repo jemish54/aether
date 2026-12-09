@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
 import { Check } from 'lucide-react';
 import { libraryKey } from '@aether/shared';
+import { AddToList } from '../components/AddToList';
 import { Chip } from '../components/Chip';
 import { Notice } from '../components/Notice';
 import { StreamPanel } from '../components/StreamPanel';
@@ -31,6 +32,7 @@ function MoviePage() {
       <title>{`${detail.title} · Aether`}</title>
       <TitleHero
         detail={detail}
+        actions={<AddToList type="movie" tmdbId={id} />}
         silo={
           inSilo ? (
             <Chip variant="mint">
