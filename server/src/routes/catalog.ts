@@ -3,6 +3,7 @@ import { Type } from 'typebox';
 import {
   CountrySchema,
   DiscoverSortSchema,
+  EpisodeSchema,
   FindKindSchema,
   FindResultsSchema,
   GenresSchema,
@@ -135,6 +136,15 @@ export const catalogRoutes: FastifyPluginAsyncTypebox<{ ctx: AppContext }> = asy
     async (req, reply) => {
       reply.header('cache-control', CACHE);
       return ctx.tmdb.userList(req.params.id);
+    },
+  );
+
+  app.get(
+    '/tmdb/tv/:id/episodes',
+    { schema: { params: Type.Object({ id: Id }), response: { 200: Type.Object({ episodes: Type.Array(EpisodeSchema) }) } } },
+    async (req, reply) => {
+      reply.header('cache-control', CACHE);
+      return { episodes: await ctx.tmdb.allEpisodes(req.params.id) };
     },
   );
 

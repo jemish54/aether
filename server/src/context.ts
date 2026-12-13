@@ -1,11 +1,12 @@
 import { EventEmitter } from 'node:events';
 import { join } from 'node:path';
-import type { Settings } from '@aether/shared';
+import type { Settings, Stream, StreamQuery } from '@aether/shared';
 import { HomeStore } from './config/home.js';
 import { ConfigStore, defaultsFromEnv } from './config/store.js';
 import type { Env } from './env.js';
-import { MAX_CONCURRENT_PROVIDERS } from './plugins/runner.js';
+import { MAX_CONCURRENT_PROVIDERS, runStreams } from './plugins/runner.js';
 import { PluginRegistry } from './plugins/registry.js';
+import { BatchService } from './services/batches.js';
 import { GopeedClient } from './services/gopeed.js';
 import { SiloService } from './services/silo.js';
 import { TransferService } from './services/transfers.js';
@@ -26,6 +27,7 @@ export interface AppContext {
   silo: SiloService;
   gopeed: GopeedClient;
   transfers: TransferService;
+  batches: BatchService;
   events: EventEmitter<AppEvents>;
   /** Providers a search runs at once (PROVIDER_CONCURRENCY). */
   providerConcurrency: number;
@@ -48,5 +50,34 @@ export async function createContext(env: Env, envVars: Record<string, string | u
   });
   const concurrency = Number.parseInt(envVars.PROVIDER_CONCURRENCY ?? '', 10);
   const providerConcurrency = Number.isInteger(concurrency) && concurrency >= 1 && concurrency <= 512 ? concurrency : MAX_CONCURRENT_PROVIDERS;
-  return { env, config, home, plugins, tmdb, silo, gopeed, transfers, events, providerConcurrency };
+  // A batch asks the providers the way the stream panel does, and keeps what they find.
+  const search = async (query: StreamQuery, signal: AbortSignal): Promise<Stream[]> => {
+    const found = new Map<string, Stream>();
+    await runStreams(plugins, query, {
+      timeoutMs: config.settings.providerTimeoutMs,
+      signal,
+      concurrency: providerConcurrency,
+      imdbId: async () => (await tmdb.detail(query.type, Number(query.tmdbId))).imdbId,
+      log: { debug() {}, warn() {} },
+      emit: (event, data) => {
+        if (event === 'provider:result') {
+          for (const s of (data as { streams: Stream[] }).streams) found.set(s.id, s);
+        } else if (event === 'stream:check') {
+          const d = data as { id: string; linkKind: Stream['linkKind']; sizeBytes: number | null; size: string | null; url?: string; pageUrl?: string; languages?: string[] };
+          const s = found.get(d.id);
+          if (s) {
+            s.linkKind = d.linkKind ?? s.linkKind;
+            s.sizeBytes = d.sizeBytes;
+            s.size = d.size;
+            s.url = d.url ?? s.url;
+            s.pageUrl = d.pageUrl ?? s.pageUrl;
+            s.languages = d.languages ?? s.languages;
+          }
+        }
+      },
+    });
+    return [...found.values()];
+  };
+  const batches = await BatchService.open(env.dataDir, { gopeed, transfers, search });
+  return { env, config, home, plugins, tmdb, silo, gopeed, transfers, batches, events, providerConcurrency };
 }

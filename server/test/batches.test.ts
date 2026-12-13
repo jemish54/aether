@@ -1,0 +1,312 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DEFAULT_BATCH_PROFILE, rankStreams, retryDelayMs, type BatchProfile, type DownloadBody, type Stream } from '@aether/shared';
+import { BatchService, type BatchDeps } from '../src/services/batches.js';
+import { makeApp } from './helpers.js';
+
+const GB = 1024 ** 3;
+let n = 0;
+const stream = (over: Partial<Stream> = {}): Stream => ({
+  id: `s${n++}`,
+  providerKey: 'p',
+  provider: 'Prov',
+  name: 'Prov',
+  title: 'Show.S01E01.1080p.WEB-DL',
+  url: `https://cdn.example/${n}.mkv`,
+  resolution: '1080p',
+  protocol: 'http',
+  sizeBytes: 1.5 * GB,
+  size: '1.5 GB',
+  seeders: null,
+  headers: {},
+  codec: null,
+  hdr: null,
+  source: null,
+  languages: [],
+  linkKind: 'file',
+  pageUrl: null,
+  fileIdx: null,
+  alsoFrom: [],
+  ...over,
+});
+const profile = (over: Partial<BatchProfile> = {}): BatchProfile => ({ ...DEFAULT_BATCH_PROFILE, ...over });
+const urls = (r: { picks: Stream[] }) => r.picks.map((s) => s.url);
+
+test('a size limit keeps oversized streams out, and unknown sizes in unless asked', () => {
+  const small = stream({ sizeBytes: 1 * GB });
+  const big = stream({ sizeBytes: 9 * GB });
+  const unknown = stream({ sizeBytes: null, size: null });
+  const r = rankStreams([big, small, unknown], profile({ maxSizeGb: 3 }));
+  assert.deepEqual(urls(r), [small.url, unknown.url].sort((a, b) => urls({ picks: [small, unknown] }).indexOf(a) - urls({ picks: [small, unknown] }).indexOf(b)));
+  assert.equal(r.rejected.tooBig, 1);
+  assert.deepEqual(urls(rankStreams([big, small, unknown], profile({ maxSizeGb: 3, skipUnknownSize: true }))), [small.url]);
+  assert.deepEqual(urls(rankStreams([small, big], profile({ minSizeGb: 2, maxSizeGb: null }))), [big.url], 'a floor too');
+});
+
+test('resolution range, source types and seeders', () => {
+  const uhd = stream({ resolution: '4K', sizeBytes: 2 * GB });
+  const hd = stream({ resolution: '1080p' });
+  const sd = stream({ resolution: '480p' });
+  const cam = stream({ resolution: 'CAM' });
+  assert.deepEqual(urls(rankStreams([sd, hd, uhd, cam], profile())), [uhd.url, hd.url, sd.url], 'best picture first, never a CAM');
+  assert.deepEqual(urls(rankStreams([sd, hd, uhd], profile({ maxResolution: '1080p' }))), [hd.url, sd.url]);
+  assert.deepEqual(urls(rankStreams([sd, hd, uhd], profile({ minResolution: '1080p' }))), [uhd.url, hd.url]);
+  const seeded = stream({ protocol: 'torrent', seeders: 50, url: 'magnet:?xt=urn:btih:a' });
+  const dead = stream({ protocol: 'torrent', seeders: 0, url: 'magnet:?xt=urn:btih:b' });
+  const quiet = stream({ protocol: 'torrent', seeders: null, url: 'magnet:?xt=urn:btih:c' });
+  assert.deepEqual(urls(rankStreams([dead, seeded, quiet], profile({ minSeeders: 3 }))).sort(), [seeded.url, quiet.url].sort(), 'a torrent that does not say is kept');
+  assert.deepEqual(urls(rankStreams([seeded, hd], profile({ protocols: ['http'] }))), [hd.url]);
+});
+
+test('broken links are never picked', () => {
+  const page = stream({ linkKind: 'page' });
+  const dead = stream({ linkKind: 'unreachable' });
+  const dash = stream({ protocol: 'dash' });
+  const ok = stream();
+  const r = rankStreams([page, dead, dash, ok], profile());
+  assert.deepEqual(urls(r), [ok.url]);
+  assert.equal(r.rejected.broken, 3);
+});
+
+test('languages: preferred ones rank first, "only" drops streams that name other languages', () => {
+  const jp = stream({ languages: ['Japanese'], sizeBytes: 1 * GB });
+  const en = stream({ languages: ['English'], sizeBytes: 2 * GB });
+  const none = stream({ languages: [], sizeBytes: 3 * GB });
+  assert.equal(rankStreams([en, jp, none], profile({ languages: ['Japanese'] })).picks[0], jp);
+  const strict = rankStreams([en, jp, none], profile({ languages: ['Japanese'], onlyLanguages: true }));
+  assert.deepEqual(urls(strict), [jp.url, none.url], 'a stream that names no language is kept');
+  assert.equal(strict.rejected.language, 1);
+});
+
+test('prefer and avoid terms, size preference, consistency and tried links', () => {
+  const a = stream({ title: 'Show S01E01 [SubsPlease] 1080p', provider: 'A', sizeBytes: 1.2 * GB });
+  const b = stream({ title: 'Show S01E01 [Other] 1080p', provider: 'B', sizeBytes: 0.9 * GB });
+  const hard = stream({ title: 'Show S01E01 HARDSUB 1080p', provider: 'B', sizeBytes: 0.5 * GB });
+  assert.equal(rankStreams([b, a], profile({ preferTerms: ['subsplease'] })).picks[0], a, 'case does not matter');
+  assert.deepEqual(urls(rankStreams([hard, b], profile({ avoidTerms: ['hardsub'] }))), [b.url]);
+  assert.equal(rankStreams([a, b], profile({ prefer: 'size' })).picks[0], b, 'smallest file within the limits');
+  assert.equal(rankStreams([a, b], profile(), { anchorProvider: 'B' }).picks[0], b, 'same source as the first episode');
+  assert.equal(rankStreams([a, b], profile({ consistent: false }), { anchorProvider: 'B' }).picks[0], a);
+  assert.deepEqual(urls(rankStreams([a, b], profile(), { tried: new Set([a.url]) })), [b.url]);
+});
+
+test('retry waits grow from the base to six times it', () => {
+  const mins = [1, 2, 3, 4, 5, 6, 9].map((k) => retryDelayMs(k, 5) / 60_000);
+  assert.deepEqual(mins, [5, 10, 20, 30, 30, 30, 30]);
+});
+
+// ── the engine ────────────────────────────────────────────────────────────
+
+interface Rig {
+  svc: BatchService;
+  dir: string;
+  clock: { t: number };
+  created: DownloadBody[];
+  removed: string[];
+  tasks: Map<string, string>;
+  searches: { season: number; episode: number }[];
+  results: Map<string, Stream[]>;
+  close(): Promise<void>;
+}
+
+async function rig(dir?: string): Promise<Rig> {
+  const d = dir ?? (await mkdtemp(join(tmpdir(), 'aether-batch-')));
+  const r = { clock: { t: Date.parse('2026-01-01T00:00:00Z') }, created: [] as DownloadBody[], removed: [] as string[], tasks: new Map<string, string>(), searches: [] as { season: number; episode: number }[], results: new Map<string, Stream[]>() };
+  let next = 0;
+  const deps: BatchDeps = {
+    gopeed: { configured: true, list: async (ids) => (ids ?? [...r.tasks.keys()]).filter((id) => r.tasks.has(id)).map((id) => ({ id, status: r.tasks.get(id) }) as never) },
+    transfers: {
+      create: async (body) => {
+        r.created.push(body);
+        const taskId = `t${next++}`;
+        r.tasks.set(taskId, 'running');
+        return { taskId, path: '/x' };
+      },
+      action: async (id) => {
+        r.removed.push(id);
+        r.tasks.delete(id);
+      },
+    },
+    search: async (q) => {
+      r.searches.push({ season: q.season as number, episode: q.episode as number });
+      return r.results.get(`${q.season}:${q.episode}`) ?? [];
+    },
+    now: () => r.clock.t,
+  };
+  const svc = await BatchService.open(d, deps);
+  return { svc, dir: d, ...r, close: async () => {
+      await svc.close();
+      if (!dir) await rm(d, { recursive: true, force: true });
+    },
+  } as Rig;
+}
+
+const body = (items: [number, number][], over: Partial<BatchProfile> = {}) => ({
+  tmdbId: 1399,
+  title: 'Show',
+  year: '2011',
+  items: items.map(([season, episode]) => ({ season, episode, title: `Ep ${episode}` })),
+  profile: profile(over),
+});
+const settle = async (r: Rig) => {
+  await r.svc.tick();
+  await r.svc.idle();
+};
+
+test('a batch finds, sends and finishes each episode on its own', async (ctx) => {
+  const r = await rig();
+  ctx.after(r.close);
+  r.results.set('1:1', [stream({ url: 'https://a/1.mkv', provider: 'A' })]);
+  r.results.set('1:2', [stream({ url: 'https://a/2.mkv', provider: 'A' })]);
+  const batch = await r.svc.create(body([[1, 1], [1, 2]]));
+  await r.svc.idle();
+  await settle(r);
+  assert.deepEqual(r.created.map((c) => [c.media.season, c.media.episode, c.stream.url]), [[1, 1, 'https://a/1.mkv'], [1, 2, 'https://a/2.mkv']]);
+  assert.deepEqual(r.svc.get(batch.id).items.map((i) => i.state), ['downloading', 'downloading']);
+  for (const id of r.tasks.keys()) r.tasks.set(id, 'done');
+  await settle(r);
+  const done = r.svc.get(batch.id);
+  assert.equal(done.status, 'done');
+  assert.deepEqual(done.items.map((i) => i.state), ['done', 'done']);
+});
+
+test('with no working link it waits, then keeps trying until one turns up', async (ctx) => {
+  const r = await rig();
+  ctx.after(r.close);
+  r.results.set('1:1', [stream({ linkKind: 'page' }), stream({ linkKind: 'unreachable' })]);
+  const batch = await r.svc.create(body([[1, 1]], { retry: { everyMinutes: 5, maxAttempts: null } }));
+  await r.svc.idle();
+  await settle(r);
+  let item = r.svc.get(batch.id).items[0]!;
+  assert.equal(item.state, 'waiting');
+  assert.equal(item.attempts, 1);
+  assert.match(item.note, /2 broken links/);
+  assert.match(item.note, /5 min/);
+  assert.equal(r.created.length, 0);
+
+  // Too early: nothing is searched again.
+  r.clock.t += 4 * 60_000;
+  await settle(r);
+  assert.equal(r.searches.length, 1);
+
+  // Still broken after the first wait: it waits twice as long.
+  r.clock.t += 2 * 60_000;
+  await settle(r);
+  assert.equal(r.searches.length, 2);
+  item = r.svc.get(batch.id).items[0]!;
+  assert.equal(item.attempts, 2);
+  assert.match(item.note, /10 min/);
+
+  // A provider finally has a working link.
+  r.results.set('1:1', [stream({ url: 'https://good/1.mkv' })]);
+  r.clock.t += 11 * 60_000;
+  await settle(r);
+  assert.equal(r.created.at(-1)?.stream.url, 'https://good/1.mkv');
+  assert.equal(r.svc.get(batch.id).items[0]!.state, 'downloading');
+});
+
+test('a download that errors is replaced by the next best link, never the same one twice', async (ctx) => {
+  const r = await rig();
+  ctx.after(r.close);
+  const best = stream({ url: 'https://bad/1.mkv', resolution: '4K', sizeBytes: 2 * GB });
+  const next = stream({ url: 'https://ok/1.mkv', resolution: '1080p' });
+  r.results.set('1:1', [next, best]);
+  const batch = await r.svc.create(body([[1, 1]]));
+  await r.svc.idle();
+  await settle(r);
+  assert.equal(r.created[0]?.stream.url, 'https://bad/1.mkv');
+
+  r.tasks.set('t0', 'error');
+  await settle(r);
+  assert.deepEqual(r.removed, ['t0'], 'the failed task is cleared');
+  await settle(r);
+  assert.equal(r.created[1]?.stream.url, 'https://ok/1.mkv');
+  assert.equal(r.svc.get(batch.id).items[0]!.state, 'downloading');
+});
+
+test('a size limit keeps an episode waiting rather than taking a file that is too big', async (ctx) => {
+  const r = await rig();
+  ctx.after(r.close);
+  r.results.set('1:1', [stream({ sizeBytes: 12 * GB, size: '12 GB' })]);
+  const batch = await r.svc.create(body([[1, 1]], { maxSizeGb: 3 }));
+  await r.svc.idle();
+  await settle(r);
+  const item = r.svc.get(batch.id).items[0]!;
+  assert.equal(item.state, 'waiting');
+  assert.match(item.note, /1 over 3 GB/);
+  assert.equal(r.created.length, 0);
+});
+
+test('maxAttempts gives up, and Retry starts the episode afresh', async (ctx) => {
+  const r = await rig();
+  ctx.after(r.close);
+  const batch = await r.svc.create(body([[1, 1]], { retry: { everyMinutes: 1, maxAttempts: 2 } }));
+  await r.svc.idle();
+  await settle(r);
+  r.clock.t += 5 * 60_000;
+  await settle(r);
+  let b = r.svc.get(batch.id);
+  assert.equal(b.items[0]!.state, 'failed');
+  assert.equal(b.status, 'done');
+  r.results.set('1:1', [stream({ url: 'https://late/1.mkv' })]);
+  b = await r.svc.action(batch.id, 'retry');
+  assert.equal(b.status, 'running');
+  await r.svc.idle();
+  await settle(r);
+  assert.equal(r.svc.get(batch.id).items[0]!.state, 'downloading');
+});
+
+test('pause stops new work, cancel skips what has not started, duplicates are skipped', async (ctx) => {
+  const r = await rig();
+  ctx.after(r.close);
+  r.results.set('1:1', [stream()]);
+  const first = await r.svc.create(body([[1, 1]]));
+  await r.svc.action(first.id, 'pause');
+  await r.svc.idle();
+  r.clock.t += 60_000;
+  await settle(r);
+  assert.equal(r.svc.get(first.id).status, 'paused');
+  const twin = await r.svc.create(body([[1, 1], [1, 2]]));
+  assert.deepEqual(twin.items.map((i) => i.state), ['skipped', 'queued'], 'an episode already in a live batch is not queued twice');
+  const cancelled = await r.svc.action(twin.id, 'cancel');
+  assert.equal(cancelled.status, 'cancelled');
+  assert.equal(cancelled.items[1]!.note, 'Cancelled');
+});
+
+test('batches survive a restart, and interrupted work starts over', async (ctx) => {
+  const r = await rig();
+  ctx.after(r.close);
+  const batch = await r.svc.create(body([[1, 1], [1, 2]]));
+  await r.svc.idle();
+  await settle(r);
+  const again = await rig(r.dir);
+  ctx.after(() => again.svc.close());
+  const back = again.svc.get(batch.id);
+  assert.equal(back.items.length, 2);
+  assert.ok(back.items.every((i) => i.state !== 'searching' && i.state !== 'sending'));
+  assert.equal(JSON.stringify(back).includes('tried'), false, 'tried links never leave the server');
+});
+
+test('the API creates, lists, controls and removes batches, and stores the default profile', async (ctx) => {
+  const t = await makeApp();
+  ctx.after(() => t.close());
+  const payload = body([[1, 1], [1, 2]]);
+  let res = await t.app.inject({ method: 'POST', url: '/api/batches', payload: { ...payload, saveAsDefault: true } });
+  assert.equal(res.statusCode, 201, res.body);
+  const id = res.json().id as string;
+  assert.equal(res.json().items.length, 2);
+  assert.equal(res.json().profile.maxSizeGb, 3);
+
+  res = await t.app.inject({ url: '/api/batches/defaults' });
+  assert.equal(res.json().profile.maxSizeGb, 3);
+  assert.equal((await t.app.inject({ url: '/api/batches' })).json().batches.length, 1);
+  assert.equal((await t.app.inject({ method: 'POST', url: `/api/batches/${id}/pause` })).json().status, 'paused');
+  assert.equal((await t.app.inject({ method: 'POST', url: `/api/batches/${id}/explode` })).statusCode, 400);
+  assert.equal((await t.app.inject({ method: 'POST', url: '/api/batches', payload: { ...payload, items: [] } })).statusCode, 400, 'a batch needs episodes');
+  assert.equal((await t.app.inject({ method: 'POST', url: '/api/batches', payload: { ...payload, profile: { ...payload.profile, protocols: [] } } })).statusCode, 400, 'at least one source type');
+  assert.equal((await t.app.inject({ method: 'DELETE', url: `/api/batches/${id}` })).statusCode, 200);
+  assert.equal((await t.app.inject({ url: '/api/batches' })).json().batches.length, 0);
+});
