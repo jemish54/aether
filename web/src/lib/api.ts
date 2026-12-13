@@ -1,5 +1,8 @@
 import type {
   ApiError,
+  Batch,
+  BatchProfile,
+  Episode,
   DiscoverFilter,
   FindKind,
   FindResults,
@@ -191,6 +194,33 @@ export const titleQuery = (type: MediaType, id: number) =>
     queryFn: () => api<TitleDetail>(`/tmdb/${type}/${id}`),
     staleTime: TEN_MIN,
   });
+
+export const allEpisodesQuery = (id: number) =>
+  queryOptions({
+    queryKey: ['tmdb', 'tv', id, 'episodes'],
+    queryFn: async () => (await api<{ episodes: Episode[] }>(`/tmdb/tv/${id}/episodes`)).episodes,
+    staleTime: TEN_MIN,
+  });
+
+/** Batches and their episodes. Quick while any is working, slow otherwise. */
+export const batchesQuery = (fast = false) =>
+  queryOptions({
+    queryKey: ['batches'],
+    queryFn: async () => (await api<{ batches: Batch[] }>('/batches')).batches,
+    refetchInterval: (q) => {
+      if (fast) return 3_000;
+      const live = q.state.data?.some((b) => b.status === 'running');
+      return live ? 5_000 : 30_000;
+    },
+    refetchIntervalInBackground: false,
+    retry: false,
+  });
+
+export const batchDefaultsQuery = queryOptions({
+  queryKey: ['batches', 'defaults'],
+  queryFn: async () => (await api<{ profile: BatchProfile }>('/batches/defaults')).profile,
+  staleTime: 60_000,
+});
 
 export const seasonQuery = (id: number, season: number) =>
   queryOptions({

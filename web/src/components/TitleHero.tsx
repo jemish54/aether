@@ -21,9 +21,12 @@ export function TitleHero({ detail, silo, actions }: { detail: TitleDetail; silo
         </div>
         <div className="flex min-w-0 flex-[1_1_420px] flex-col gap-3.5 sm:max-w-[760px]">
           <h1 className="text-3xl leading-[1.04] font-semibold tracking-[-0.03em] text-balance sm:text-5xl">{detail.title}</h1>
+          {detail.originalTitle && detail.originalTitle !== detail.title && <p className="-mt-1.5 font-mono text-xs text-muted">{detail.originalTitle}</p>}
           {detail.tagline && <p className="text-[15px] text-silver italic">{detail.tagline}</p>}
           <div className="flex flex-wrap gap-2">
             {detail.year && <Chip>{detail.year}</Chip>}
+            {detail.certification && <Chip title="Age rating">{detail.certification}</Chip>}
+            {detail.anime && <Chip variant="accent">Anime</Chip>}
             <Chip>
               {detail.type === 'movie' ? 'Movie' : `Series · ${seasons} ${seasons === 1 ? 'season' : 'seasons'}`}
             </Chip>
@@ -32,6 +35,7 @@ export function TitleHero({ detail, silo, actions }: { detail: TitleDetail; silo
               <Chip>
                 <Star size={10} className="fill-current" aria-hidden="true" />
                 {detail.rating.toFixed(1)}
+                {detail.voteCount > 0 && <span className="text-muted">({detail.voteCount >= 1000 ? `${(detail.voteCount / 1000).toFixed(1)}k` : detail.voteCount})</span>}
               </Chip>
             ) : null}
             {detail.status && detail.type === 'tv' && <Chip>{detail.status}</Chip>}
@@ -48,6 +52,21 @@ export function TitleHero({ detail, silo, actions }: { detail: TitleDetail; silo
             </div>
           )}
           {detail.genres.length > 0 && <p className="font-mono text-xs text-muted">{detail.genres.join(' · ')}</p>}
+          {(detail.makers.length > 0 || detail.cast.length > 0) && (
+            <p className="text-[13px] text-dim">
+              {detail.makers.length > 0 && (
+                <>
+                  <span className="text-muted">{detail.type === 'tv' ? 'Created by' : 'Directed by'}</span> {detail.makers.slice(0, 3).map((m) => m.name).join(', ')}
+                </>
+              )}
+              {detail.makers.length > 0 && detail.cast.length > 0 && <span className="text-muted"> · </span>}
+              {detail.cast.length > 0 && (
+                <>
+                  <span className="text-muted">Starring</span> {detail.cast.slice(0, 4).map((c) => c.name).join(', ')}
+                </>
+              )}
+            </p>
+          )}
           {actions}
         </div>
       </div>

@@ -3,10 +3,11 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { ArrowDownToLine, Check, Pause, Play, Trash2, X } from 'lucide-react';
 import type { Transfer, TransferAction } from '@aether/shared';
-import { ApiRequestError, send, transfersQuery } from '../lib/api';
+import { ApiRequestError, batchesQuery, send, transfersQuery } from '../lib/api';
 import { bytes, duration, episodeCode } from '../lib/format';
 import { toast } from '../lib/toast';
-import { isTyping, setTransfersOpen, useTransfersOpen } from '../lib/ui';
+import { isTyping, setTransfersOpen, takeWantedTab, useTransfersOpen, type TransfersTab } from '../lib/ui';
+import { BatchList, liveBatches } from './BatchCards';
 import { Chip } from './Chip';
 import { FullText } from './FullText';
 
@@ -84,13 +85,17 @@ function useScanWatcher(tasks: Transfer[] | undefined) {
 export function TransfersDrawer() {
   const open = useTransfersOpen();
   const panel = useRef<HTMLDivElement>(null);
-  const [tab, setTab] = useState<'active' | 'done'>('active');
+  const [tab, setTab] = useState<TransfersTab>('active');
   const { data, error, isPending } = useQuery({ ...transfersQuery(open), enabled: open });
+  const batches = useQuery({ ...batchesQuery(open), enabled: open });
+  const liveCount = liveBatches(batches.data).length;
 
   useEffect(() => {
     if (!open) return;
     const last = document.activeElement as HTMLElement | null;
     panel.current?.focus();
+    const wanted = takeWantedTab();
+    if (wanted) setTab(wanted);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setTransfersOpen(false);
     };
@@ -105,7 +110,7 @@ export function TransfersDrawer() {
   const tasks = data?.tasks ?? [];
   const active = tasks.filter(isActive);
   const finished = tasks.filter((t) => !isActive(t));
-  const shown = tab === 'active' ? active : finished;
+  const shown = tab === 'done' ? finished : active;
   const failed = active.filter((t) => t.status === 'error');
 
   return (
@@ -131,6 +136,7 @@ export function TransfersDrawer() {
           {(
             [
               ['active', 'Active', active.length],
+              ['batches', 'Batches', liveCount],
               ['done', 'Completed', finished.length],
             ] as const
           ).map(([id, label, n]) => (
@@ -150,7 +156,9 @@ export function TransfersDrawer() {
         </div>
         {tab === 'active' && failed.length > 0 && <ClearFailed tasks={failed} />}
         <div className="mt-3 flex-1 overflow-y-auto px-3 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
-          {error ? (
+          {tab === 'batches' ? (
+            <BatchList open={open} />
+          ) : error ? (
             <DrawerNote>{error instanceof ApiRequestError ? error.message : 'Could not load transfers'}</DrawerNote>
           ) : data && !data.configured ? (
             <DrawerNote>

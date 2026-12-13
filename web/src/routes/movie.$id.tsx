@@ -6,6 +6,7 @@ import { AddToList } from '../components/AddToList';
 import { Chip } from '../components/Chip';
 import { Notice } from '../components/Notice';
 import { StreamPanel } from '../components/StreamPanel';
+import { TitleDetails } from '../components/TitleDetails';
 import { TitleHero, TitleHeroSkeleton } from '../components/TitleHero';
 import { siloLookupQuery, titleQuery } from '../lib/api';
 
@@ -48,6 +49,7 @@ function MoviePage() {
           media={{ type: 'movie', tmdbId: id, title: detail.title, year: detail.year }}
         />
       </main>
+      <TitleDetails detail={detail} />
     </>
   );
 }
