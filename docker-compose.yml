@@ -4,6 +4,7 @@
 #
 # Gopeed writes downloads into your media folder, and Aether asks Silo to scan them. Both
 # must use the same paths, so Gopeed mounts the media exactly where Silo's container does.
+# Aether mounts it too, at the same path: the Cleaner page reads the disk and deletes from it.
 # MEDIA_ROOT and MEDIA_CONTAINER_ROOT mean the same as in Silo's own .env: copy them from
 # there if yours differ from the defaults. Every variable is optional; see .env.example.
 
@@ -28,9 +29,16 @@ services:
       MOVIES_ROOT: ${MEDIA_CONTAINER_ROOT:-/mnt/media}/movies
       SERIES_ROOT: ${MEDIA_CONTAINER_ROOT:-/mnt/media}/series
       LOG_LEVEL: ${LOG_LEVEL:-info}
+    # The Cleaner deletes files Gopeed wrote, so Aether must be allowed to: run it as the same
+    # account as Gopeed (PUID/PGID below, root by default). Set both to Silo's ids to keep
+    # files owned by the account Silo uses.
+    user: "${PUID:-0}:${PGID:-0}"
     volumes:
       # Named volume: created with the image's non-root owner, so no chown is needed.
       - aether-data:/app/data
+      # The media folder, at the path Settings uses. Change ":rw" to ":ro" to browse the Cleaner
+      # without being able to delete.
+      - ${MEDIA_ROOT:-/mnt/hdd/media}:${MEDIA_CONTAINER_ROOT:-/mnt/media}:rw
     depends_on:
       - gopeed
     deploy:

@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as CleanerRouteImport } from './routes/cleaner'
 import { Route as SearchRouteImport } from './routes/search'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as WelcomeRouteImport } from './routes/welcome'
@@ -19,6 +20,11 @@ import { Route as TvIdRouteImport } from './routes/tv.$id'
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CleanerRoute = CleanerRouteImport.update({
+  id: '/cleaner',
+  path: '/cleaner',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SearchRoute = SearchRouteImport.update({
@@ -49,6 +55,7 @@ const TvIdRoute = TvIdRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/cleaner': typeof CleanerRoute
   '/search': typeof SearchRoute
   '/settings': typeof SettingsRoute
   '/welcome': typeof WelcomeRoute
@@ -57,6 +64,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/cleaner': typeof CleanerRoute
   '/search': typeof SearchRoute
   '/settings': typeof SettingsRoute
   '/welcome': typeof WelcomeRoute
@@ -66,6 +74,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/cleaner': typeof CleanerRoute
   '/search': typeof SearchRoute
   '/settings': typeof SettingsRoute
   '/welcome': typeof WelcomeRoute
@@ -75,12 +84,26 @@ export interface FileRoutesById {
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
-    '/' | '/search' | '/settings' | '/welcome' | '/movie/$id' | '/tv/$id'
+    | '/'
+    | '/cleaner'
+    | '/search'
+    | '/settings'
+    | '/welcome'
+    | '/movie/$id'
+    | '/tv/$id'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/search' | '/settings' | '/welcome' | '/movie/$id' | '/tv/$id'
+  to:
+    | '/'
+    | '/cleaner'
+    | '/search'
+    | '/settings'
+    | '/welcome'
+    | '/movie/$id'
+    | '/tv/$id'
   id:
     | '__root__'
     | '/'
+    | '/cleaner'
     | '/search'
     | '/settings'
     | '/welcome'
@@ -90,6 +113,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  CleanerRoute: typeof CleanerRoute
   SearchRoute: typeof SearchRoute
   SettingsRoute: typeof SettingsRoute
   WelcomeRoute: typeof WelcomeRoute
@@ -104,6 +128,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/cleaner': {
+      id: '/cleaner'
+      path: '/cleaner'
+      fullPath: '/cleaner'
+      preLoaderRoute: typeof CleanerRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/search': {
@@ -146,6 +177,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  CleanerRoute: CleanerRoute,
   SearchRoute: SearchRoute,
   SettingsRoute: SettingsRoute,
   WelcomeRoute: WelcomeRoute,

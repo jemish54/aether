@@ -9,6 +9,7 @@ import { catalogRoutes } from './routes/catalog.js';
 import { batchRoutes } from './routes/batches.js';
 import { downloadRoutes } from './routes/downloads.js';
 import { healthRoutes } from './routes/health.js';
+import { libraryRoutes } from './routes/library.js';
 import { homeRoutes } from './routes/home.js';
 import { pluginRoutes } from './routes/plugins.js';
 import { settingsRoutes } from './routes/settings.js';
@@ -63,9 +64,11 @@ export async function buildApp(ctx: AppContext, opts: { logger?: boolean } = {})
   await app.register(homeRoutes, { prefix: '/api', ctx });
   await app.register(downloadRoutes, { prefix: '/api', ctx });
   await app.register(batchRoutes, { prefix: '/api', ctx });
+  await app.register(libraryRoutes, { prefix: '/api', ctx });
 
   ctx.transfers.log = app.log;
   ctx.silo.log = app.log;
+  ctx.library.log = app.log;
   app.addHook('onReady', async () => {
     ctx.transfers.start();
     ctx.batches.start();

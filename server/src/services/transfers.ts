@@ -6,7 +6,7 @@
  * - When a task completes, scans its title folder in Silo, debounced per folder so a
  *   season finishing together triggers one scan.
  */
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import type {
   DownloadBody,
   DownloadStream,
@@ -54,6 +54,21 @@ export interface LinkTools {
 }
 
 const ACTIVE_ORDER: Record<Transfer['status'], number> = { running: 0, wait: 1, ready: 2, pause: 3, error: 4, done: 5 };
+
+/** Where a task put its data: the folder it was given, and the file or folder named inside it. */
+export function taskLocations(task: GopeedTask): string[] {
+  const dir = task.meta?.opts?.path;
+  if (!dir) return [];
+  const name = task.meta?.opts?.name || task.meta?.res?.name || task.name;
+  return name ? [dir, posix.join(dir, name)] : [dir];
+}
+
+/** Is `child` the same as `parent`, or inside it? Compared by whole path segments. */
+export function within(parent: string, child: string): boolean {
+  const a = posix.normalize(parent).replace(/\/+$/, '');
+  const b = posix.normalize(child).replace(/\/+$/, '');
+  return b === a || b.startsWith(`${a}/`);
+}
 
 export function toTransfer(task: GopeedTask, tracked?: Tracked): Transfer {
   const size = task.meta?.res?.size;
@@ -237,6 +252,44 @@ export class TransferService {
       delete this.tracked[id];
       await this.save();
     }
+  }
+
+  /**
+   * Gopeed's tasks whose files sit under one of `paths`, split into those still moving and
+   * those finished. The library cleaner uses it to refuse deleting a file mid-download and to
+   * drop the records of what it deleted. An unreachable Gopeed means no tasks, not an error.
+   */
+  async downloadsUnder(paths: readonly string[]): Promise<{ active: GopeedTask[]; finished: GopeedTask[] }> {
+    const out = { active: [] as GopeedTask[], finished: [] as GopeedTask[] };
+    if (!this.gopeed.configured || paths.length === 0) return out;
+    const tasks = await this.gopeed.list().catch(() => [] as GopeedTask[]);
+    for (const task of tasks) {
+      if (!taskLocations(task).some((where) => paths.some((p) => within(p, where)))) continue;
+      (task.status === 'done' ? out.finished : out.active).push(task);
+    }
+    return out;
+  }
+
+  /** Drops finished tasks (and Aether's record of them) without touching any file. */
+  async forgetFinished(tasks: readonly GopeedTask[]): Promise<number> {
+    let n = 0;
+    for (const task of tasks) {
+      if (task.status !== 'done') continue;
+      try {
+        await this.gopeed.remove(task.id, false);
+        n++;
+      } catch (err) {
+        this.log.warn({ err }, 'could not remove a finished Gopeed task');
+      }
+      delete this.tracked[task.id];
+    }
+    await this.save();
+    return n;
+  }
+
+  /** Title folders Aether has downloaded into, for marking library entries. */
+  trackedFolders(): string[] {
+    return Object.values(this.tracked).map((t) => t.titleFolder);
   }
 
   /** One watcher pass. Public so tests can drive it without timers. */

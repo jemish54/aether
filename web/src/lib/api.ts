@@ -10,6 +10,7 @@ import type {
   Provider,
   Health,
   HomeLayout,
+  Library,
   RailSource,
   ListName,
   MediaType,
@@ -271,4 +272,14 @@ export const settingsQuery = queryOptions({
 export const pluginsQuery = queryOptions({
   queryKey: ['plugins'],
   queryFn: () => api<PluginsState>('/plugins'),
+});
+
+/** What is on the media disk now. Looks again while TMDB posters are still being fetched. */
+export const libraryQuery = queryOptions({
+  queryKey: ['library'],
+  queryFn: () => api<Library>('/library'),
+  refetchInterval: (q) => (q.state.data?.enriching ? 3_000 : false),
+  staleTime: 0,
+  gcTime: 60_000,
+  retry: false,
 });

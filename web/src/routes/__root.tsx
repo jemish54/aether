@@ -53,6 +53,9 @@ function RootLayout() {
             <Link to="/" className={navLink} activeOptions={{ exact: true }}>
               Discover
             </Link>
+            <Link to="/cleaner" className={navLink}>
+              Cleaner
+            </Link>
             <Link to="/settings" className={navLink}>
               Settings
             </Link>

@@ -8,6 +8,7 @@ import { MAX_CONCURRENT_PROVIDERS, runStreams } from './plugins/runner.js';
 import { PluginRegistry } from './plugins/registry.js';
 import { BatchService } from './services/batches.js';
 import { GopeedClient } from './services/gopeed.js';
+import { LibraryService } from './services/library.js';
 import { SiloService } from './services/silo.js';
 import { TransferService } from './services/transfers.js';
 import { TmdbClient } from './services/tmdb.js';
@@ -28,6 +29,7 @@ export interface AppContext {
   gopeed: GopeedClient;
   transfers: TransferService;
   batches: BatchService;
+  library: LibraryService;
   events: EventEmitter<AppEvents>;
   /** Providers a search runs at once (PROVIDER_CONCURRENCY). */
   providerConcurrency: number;
@@ -79,5 +81,6 @@ export async function createContext(env: Env, envVars: Record<string, string | u
     return [...found.values()];
   };
   const batches = await BatchService.open(env.dataDir, { gopeed, transfers, search });
-  return { env, config, home, plugins, tmdb, silo, gopeed, transfers, batches, events, providerConcurrency };
+  const library = await LibraryService.open(env.dataDir, settings, tmdb, transfers, silo);
+  return { env, config, home, plugins, tmdb, silo, gopeed, transfers, batches, library, events, providerConcurrency };
 }

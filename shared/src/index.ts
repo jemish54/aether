@@ -12,6 +12,7 @@ export * from './home.js';
 export * from './presets.js';
 export * from './downloads.js';
 export * from './batch.js';
+export * from './library.js';
 
 export const ApiErrorSchema = Type.Object({
   error: Type.Object({
