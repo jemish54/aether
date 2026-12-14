@@ -1,5 +1,5 @@
 /**
- * Batch downloads for a series. A batch is a list of episodes plus a profile (quality, size,
+ * Batch downloads for a series or a single film. A batch is a list of episodes (a film is one item) plus a profile (quality, size,
  * languages, sources). The server works through it on its own, so closing the browser changes
  * nothing, and it keeps going until every episode has a working download:
  *
@@ -14,10 +14,12 @@
 import { join } from 'node:path';
 import {
   DEFAULT_BATCH_PROFILE,
+  DEFAULT_MOVIE_PROFILE,
   explainRejections,
   isSettled,
   rankStreams,
   retryDelayMs,
+  suggestSizeGb,
   type Batch,
   type BatchAction,
   type BatchItem,
@@ -25,6 +27,7 @@ import {
   type DownloadBody,
   type DownloadCreated,
   type NewBatchBody,
+  type BatchKind,
   type LibraryImpact,
   type LibraryRemoval,
   type Stream,
@@ -77,6 +80,7 @@ const minutes = (ms: number) => (ms >= 90 * 60_000 ? `${Math.round(ms / 3_600_00
 export class BatchService {
   private batches: StoredBatch[] = [];
   private defaults: BatchProfile = DEFAULT_BATCH_PROFILE;
+  private movieDefaults: BatchProfile = DEFAULT_MOVIE_PROFILE;
   private timer: NodeJS.Timeout | null = null;
   private ticking = false;
   private closed = false;
@@ -105,15 +109,19 @@ export class BatchService {
       if (!b || !Array.isArray(b.items) || !b.id) continue;
       if ((b.status === 'done' || b.status === 'cancelled') && Date.parse(b.createdAt) < cutoff) continue;
       // Work that was in progress when the process stopped starts over.
+      b.kind ??= 'tv';
       for (const i of b.items) {
         i.tried ??= [];
+        i.suggestGb ??= null;
         if (i.state === 'searching' || i.state === 'sending') i.state = 'queued';
       }
       svc.batches.push(b);
     }
     svc.written = JSON.stringify(svc.batches);
-    const saved = await readJson<{ profile?: BatchProfile } | null>(svc.defaultsFile, null);
-    if (saved?.profile) svc.defaults = { ...DEFAULT_BATCH_PROFILE, ...saved.profile, retry: { ...DEFAULT_BATCH_PROFILE.retry, ...saved.profile.retry } };
+    const saved = await readJson<{ profile?: BatchProfile; movie?: BatchProfile } | null>(svc.defaultsFile, null);
+    const merge = (base: BatchProfile, p: BatchProfile): BatchProfile => ({ ...base, ...p, retry: { ...base.retry, ...p.retry } });
+    if (saved?.profile) svc.defaults = merge(DEFAULT_BATCH_PROFILE, saved.profile);
+    if (saved?.movie) svc.movieDefaults = merge(DEFAULT_MOVIE_PROFILE, saved.movie);
     return svc;
   }
 
@@ -141,13 +149,14 @@ export class BatchService {
 
   // ── reading ───────────────────────────────────────────────────────────────
 
-  getDefaults(): BatchProfile {
-    return this.defaults;
+  getDefaults(kind: BatchKind = 'tv'): BatchProfile {
+    return kind === 'movie' ? this.movieDefaults : this.defaults;
   }
 
-  async setDefaults(profile: BatchProfile): Promise<void> {
-    this.defaults = profile;
-    await writeJsonAtomic(this.defaultsFile, { profile });
+  async setDefaults(profile: BatchProfile, kind: BatchKind = 'tv'): Promise<void> {
+    if (kind === 'movie') this.movieDefaults = profile;
+    else this.defaults = profile;
+    await writeJsonAtomic(this.defaultsFile, { profile: this.defaults, movie: this.movieDefaults });
   }
 
   list(): Batch[] {
@@ -170,9 +179,11 @@ export class BatchService {
     if (this.batches.length >= MAX_BATCHES) {
       throw new HttpError(409, 'TOO_MANY_BATCHES', 'Remove some finished batches first');
     }
+    const kind: BatchKind = body.kind ?? 'tv';
+    if (kind === 'movie' && body.items.length !== 1) throw new HttpError(400, 'BAD_REQUEST', 'A film is one download');
     const open = new Set(
       this.batches
-        .filter((b) => b.tmdbId === body.tmdbId && (b.status === 'running' || b.status === 'paused'))
+        .filter((b) => b.kind === kind && b.tmdbId === body.tmdbId && (b.status === 'running' || b.status === 'paused'))
         .flatMap((b) => b.items.filter((i) => !isSettled(i.state)).map((i) => `${i.season}:${i.episode}`)),
     );
     const seen = new Set<string>();
@@ -192,6 +203,7 @@ export class BatchService {
         taskId: null,
         chosen: null,
         note: dup ? 'Already in another batch' : '',
+        suggestGb: null,
         tried: [],
         chosenUrl: null,
         chosenProvider: null,
@@ -200,6 +212,7 @@ export class BatchService {
     items.sort((a, b) => a.season - b.season || a.episode - b.episode);
     const batch: StoredBatch = {
       id: `b-${this.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+      kind,
       tmdbId: body.tmdbId,
       title: body.title,
       year: body.year,
@@ -210,7 +223,7 @@ export class BatchService {
       anchor: null,
     };
     this.batches.push(batch);
-    if (body.saveAsDefault) await this.setDefaults(body.profile);
+    if (body.saveAsDefault) await this.setDefaults(body.profile, kind);
     await this.save();
     void this.tick();
     return publicBatch(batch);
@@ -244,6 +257,17 @@ export class BatchService {
     return publicBatch(b);
   }
 
+  /** Moves a batch's size limit up (or off), and tries again what was waiting only because of it. */
+  async raiseSizeLimit(id: string, gb: number): Promise<Batch> {
+    const b = this.find(id);
+    b.profile = { ...b.profile, maxSizeGb: gb };
+    for (const i of b.items) if ((i.state === 'waiting' || i.state === 'failed') && i.suggestGb !== null) this.reset(i);
+    if (b.status === 'done' && b.items.some((i) => i.state === 'queued')) b.status = 'running';
+    await this.save();
+    void this.tick();
+    return publicBatch(b);
+  }
+
   /** Puts one episode back in the queue: for a failed or skipped one the user wants again. */
   async retryItem(id: string, season: number, episode: number): Promise<Batch> {
     const b = this.find(id);
@@ -269,7 +293,7 @@ export class BatchService {
 
   /** Does a removal from the library concern this batch? By TMDB id; by name and year when the folder has none. */
   private concerns(b: StoredBatch, r: LibraryRemoval): boolean {
-    if (r.type !== 'tv') return false;
+    if (r.type !== b.kind) return false;
     if (r.tmdbId !== null) return b.tmdbId === r.tmdbId;
     return norm(b.title) === norm(r.name) && (!b.year || !r.year || b.year === r.year);
   }
@@ -336,6 +360,7 @@ export class BatchService {
     i.attempts = 0;
     i.nextAt = null;
     i.note = '';
+    i.suggestGb = null;
     i.tried = [];
   }
 
@@ -359,7 +384,8 @@ export class BatchService {
 
   /** Waits for the work a tick started (tests). */
   async idle(): Promise<void> {
-    while (this.busy.size > 0) await new Promise((r) => setTimeout(r, 5));
+    // A pass that is still saving counts too: a tick asked for meanwhile would return without running.
+    while (this.busy.size > 0 || this.ticking) await new Promise((r) => setTimeout(r, 5));
   }
 
   /** Checks the downloads Gopeed holds for episodes in `downloading`. */
@@ -431,7 +457,10 @@ export class BatchService {
     const signal = this.abortFor(b).signal;
     i.state = 'searching';
     try {
-      const streams = await this.deps.search({ tmdbId: String(b.tmdbId), type: 'tv', season: i.season, episode: i.episode }, signal);
+      const streams = await this.deps.search(
+        b.kind === 'movie' ? { tmdbId: String(b.tmdbId), type: 'movie' } : { tmdbId: String(b.tmdbId), type: 'tv', season: i.season, episode: i.episode },
+        signal,
+      );
       if (signal.aborted || b.status !== 'running' || !this.batches.includes(b)) {
         if (!isSettled(i.state)) i.state = 'queued';
         return;
@@ -444,7 +473,10 @@ export class BatchService {
         i.state = 'sending';
         try {
           const created = await this.deps.transfers.create({
-            media: { type: 'tv', tmdbId: b.tmdbId, title: b.title, year: b.year, season: i.season, episode: i.episode },
+            media:
+              b.kind === 'movie'
+                ? { type: 'movie', tmdbId: b.tmdbId, title: b.title, year: b.year }
+                : { type: 'tv', tmdbId: b.tmdbId, title: b.title, year: b.year, season: i.season, episode: i.episode },
             stream: toDownloadStream(stream),
           });
           if (dropped(i)) {
@@ -459,6 +491,7 @@ export class BatchService {
           i.state = 'downloading';
           i.nextAt = null;
           i.note = '';
+          i.suggestGb = null;
           return;
         } catch (err) {
           i.tried.push(stream.url);
@@ -466,6 +499,8 @@ export class BatchService {
         }
       }
       this.fail(b, i, ranked.picks.length > 0 ? `${ranked.picks.length} links, none could be sent: ${lastError}` : explainRejections(ranked, b.profile));
+      // If only the size limit is in the way, say how far it would have to move.
+      i.suggestGb = ranked.picks.length === 0 ? suggestSizeGb(streams, b.profile, { tried: new Set(i.tried), anchorProvider: b.anchor }) : null;
     } catch (err) {
       if (signal.aborted) {
         if (!isSettled(i.state)) i.state = 'queued';
@@ -513,6 +548,7 @@ export class BatchService {
 
 const publicBatch = (b: StoredBatch): Batch => ({
   id: b.id,
+  kind: b.kind,
   tmdbId: b.tmdbId,
   title: b.title,
   year: b.year,

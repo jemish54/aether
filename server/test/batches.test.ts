@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DEFAULT_BATCH_PROFILE, explainRejections, rankStreams, retryDelayMs, type BatchProfile, type DownloadBody, type Stream } from '@aether/shared';
+import { DEFAULT_BATCH_PROFILE, DEFAULT_MOVIE_PROFILE, explainRejections, rankStreams, retryDelayMs, type BatchProfile, type DownloadBody, type Stream } from '@aether/shared';
 import { BatchService, type BatchDeps } from '../src/services/batches.js';
 import { makeApp } from './helpers.js';
 
@@ -315,4 +315,121 @@ test('the API creates, lists, controls and removes batches, and stores the defau
   assert.equal((await t.app.inject({ method: 'POST', url: '/api/batches', payload: { ...payload, profile: { ...payload.profile, protocols: [] } } })).statusCode, 400, 'at least one source type');
   assert.equal((await t.app.inject({ method: 'DELETE', url: `/api/batches/${id}` })).statusCode, 200);
   assert.equal((await t.app.inject({ url: '/api/batches' })).json().batches.length, 0);
+});
+
+// ── films ─────────────────────────────────────────────────────────────────
+
+const film = (over: Partial<BatchProfile> = {}, tmdbId = 603) => ({
+  kind: 'movie' as const,
+  tmdbId,
+  title: 'The Matrix',
+  year: '1999',
+  items: [{ season: 0, episode: 0, title: 'The Matrix' }],
+  profile: { ...DEFAULT_MOVIE_PROFILE, ...over },
+});
+/** The rig keys search results by season:episode, and a film has neither. */
+const FILM = 'undefined:undefined';
+
+test('a film is searched and sent as a film, and finishes like an episode', async (ctx) => {
+  const r = await rig();
+  ctx.after(r.close);
+  r.results.set(FILM, [stream({ url: 'https://a/matrix.mkv', sizeBytes: 5 * GB, size: '5 GB' })]);
+  const b = await r.svc.create(film());
+  assert.equal(b.kind, 'movie');
+  await r.svc.idle();
+  await settle(r);
+  assert.deepEqual(r.created.map((c) => c.media), [{ type: 'movie', tmdbId: 603, title: 'The Matrix', year: '1999' }], 'no season or episode');
+  assert.deepEqual(r.searches, [{ season: undefined, episode: undefined }]);
+  for (const id of r.tasks.keys()) r.tasks.set(id, 'done');
+  await settle(r);
+  assert.equal(r.svc.get(b.id).status, 'done');
+});
+
+test('a film is one download, and does not clash with a series of the same TMDB number', async (ctx) => {
+  const r = await rig();
+  ctx.after(r.close);
+  await assert.rejects(r.svc.create({ ...film(), items: [{ season: 0, episode: 0, title: 'a' }, { season: 0, episode: 1, title: 'b' }] }), /one download/);
+  const show = await r.svc.create({ ...body([[0, 0]]), tmdbId: 603 });
+  const movie = await r.svc.create(film());
+  assert.notEqual(r.svc.get(show.id).items[0]?.state, 'skipped');
+  assert.notEqual(movie.items[0]?.state, 'skipped', 'a series 603 is not film 603');
+  const again = await r.svc.create(film());
+  assert.equal(again.items[0]?.state, 'skipped', 'but the same film twice is');
+});
+
+test('when only the size limit is in the way it says how far to raise it, and raising it lets the film through', async (ctx) => {
+  const r = await rig();
+  ctx.after(r.close);
+  r.results.set(FILM, [
+    stream({ url: 'https://a/big.mkv', sizeBytes: 15 * GB, size: '15 GB', resolution: '4K' }),
+    stream({ url: 'https://a/mid.mkv', sizeBytes: 6.14 * GB, size: '6.1 GB' }),
+  ]);
+  const b = await r.svc.create(film({ maxSizeGb: 4 }));
+  await r.svc.idle();
+  await settle(r);
+  let item = r.svc.get(b.id).items[0]!;
+  assert.equal(item.state, 'waiting');
+  assert.equal(item.suggestGb, 6.2, 'the smallest limit that lets something through, rounded up to a tenth');
+  assert.equal(r.created.length, 0);
+
+  const after = await r.svc.raiseSizeLimit(b.id, 6.2);
+  assert.equal(after.profile.maxSizeGb, 6.2);
+  await r.svc.idle();
+  await settle(r);
+  item = r.svc.get(b.id).items[0]!;
+  assert.equal(item.state, 'downloading');
+  assert.equal(item.suggestGb, null);
+  assert.equal(r.created[0]?.stream.url, 'https://a/mid.mkv', 'the 15 GB one is still over the new limit');
+});
+
+test('no suggestion when the size limit is not what rules everything out', async (ctx) => {
+  const r = await rig();
+  ctx.after(r.close);
+  r.results.set(FILM, [stream({ resolution: '480p', sizeBytes: 1 * GB })]);
+  const b = await r.svc.create(film({ minResolution: '1080p', maxSizeGb: 4 }));
+  await r.svc.idle();
+  await settle(r);
+  assert.equal(r.svc.get(b.id).items[0]?.suggestGb, null);
+});
+
+test('films and series keep their own default rules', async (ctx) => {
+  const r = await rig();
+  ctx.after(r.close);
+  assert.equal(r.svc.getDefaults('tv').maxSizeGb, 3);
+  assert.equal(r.svc.getDefaults('movie').maxSizeGb, 8, 'a film is bigger than an episode');
+  await r.svc.create({ ...film({ maxSizeGb: 20, languages: ['Hindi'] }), saveAsDefault: true });
+  assert.equal(r.svc.getDefaults('movie').maxSizeGb, 20);
+  assert.equal(r.svc.getDefaults('tv').maxSizeGb, 3, 'the series default is untouched');
+  await r.svc.close();
+  const again = await rig(r.dir);
+  ctx.after(again.close);
+  assert.deepEqual(again.svc.getDefaults('movie').languages, ['Hindi'], 'saved across a restart');
+  assert.equal(again.svc.getDefaults('tv').maxSizeGb, 3);
+});
+
+test('batches saved before films existed load as series batches', async (ctx) => {
+  const dir = await mkdtemp(join(tmpdir(), 'aether-batch-old-'));
+  ctx.after(() => rm(dir, { recursive: true, force: true }));
+  const old = { id: 'b-old', tmdbId: 1, title: 'Old', year: null, createdAt: new Date().toISOString(), status: 'running', profile: DEFAULT_BATCH_PROFILE, anchor: null, items: [{ season: 1, episode: 1, title: 'x', state: 'waiting', attempts: 1, nextAt: null, taskId: null, chosen: null, note: 'later' }] };
+  await writeFile(join(dir, 'batches.json'), JSON.stringify([old]));
+  const r = await rig(dir);
+  ctx.after(r.close);
+  const [b] = r.svc.list();
+  assert.equal(b?.kind, 'tv');
+  assert.equal(b?.items[0]?.suggestGb, null);
+});
+
+test('the API serves both default profiles and a size-limit change', async (ctx) => {
+  const t = await makeApp();
+  ctx.after(async () => (await t.ctx.batches.close(), t.close()));
+  const defaults = (await t.app.inject('/api/batches/defaults')).json();
+  assert.equal(defaults.profile.maxSizeGb, 3);
+  assert.equal(defaults.movie.maxSizeGb, 8);
+  const made = await t.app.inject({ method: 'POST', url: '/api/batches', payload: film({ maxSizeGb: 4 }) });
+  assert.equal(made.statusCode, 201);
+  assert.equal(made.json().kind, 'movie');
+  const id = made.json().id as string;
+  const raised = await t.app.inject({ method: 'POST', url: `/api/batches/${id}/size-limit`, payload: { gb: 9.5 } });
+  assert.equal(raised.json().profile.maxSizeGb, 9.5);
+  assert.equal((await t.app.inject({ method: 'POST', url: `/api/batches/${id}/size-limit`, payload: { gb: 0 } })).statusCode, 400);
 });

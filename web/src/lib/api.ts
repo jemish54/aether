@@ -24,7 +24,7 @@ import type {
   Transfers,
   UserList,
 } from '@aether/shared';
-import { libraryKey } from '@aether/shared';
+import { DEFAULT_MOVIE_PROFILE, libraryKey } from '@aether/shared';
 import { keepPreviousData, queryOptions } from '@tanstack/react-query';
 
 export class ApiRequestError extends Error {
@@ -220,6 +220,13 @@ export const batchesQuery = (fast = false) =>
 export const batchDefaultsQuery = queryOptions({
   queryKey: ['batches', 'defaults'],
   queryFn: async () => (await api<{ profile: BatchProfile }>('/batches/defaults')).profile,
+  staleTime: 60_000,
+});
+
+/** The rules a film download starts from. Films have their own: a film is one big file. */
+export const movieDefaultsQuery = queryOptions({
+  queryKey: ['batches', 'defaults', 'movie'],
+  queryFn: async () => (await api<{ profile: BatchProfile; movie?: BatchProfile }>('/batches/defaults')).movie ?? DEFAULT_MOVIE_PROFILE,
   staleTime: 60_000,
 });
 

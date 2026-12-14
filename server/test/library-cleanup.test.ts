@@ -178,6 +178,21 @@ test('movies never touch series batches', async (ctx) => {
   assert.equal(s.t.ctx.batches.list().length, 1);
 });
 
+test('deleting a film stops its film batch and leaves a series with the same TMDB number alone', async (ctx) => {
+  const s = await setup();
+  ctx.after(s.done);
+  await put(join(s.media, 'movies/The Matrix (1999) {tmdb-603}/The Matrix (1999).mkv'));
+  await s.batch(603, 'Some Show', '2020', [1]);
+  const film = await s.t.ctx.batches.create({ kind: 'movie', tmdbId: 603, title: 'The Matrix', year: '1999', items: [{ season: 0, episode: 0, title: 'The Matrix' }], profile: DEFAULT_BATCH_PROFILE });
+  await s.t.ctx.batches.idle();
+
+  const impact = (await s.t.app.inject({ method: 'POST', url: '/api/library/impact', payload: { items: [{ root: 'movies', path: 'The Matrix (1999) {tmdb-603}' }] } })).json();
+  assert.deepEqual(impact.batches, [{ id: film.id, title: 'The Matrix', pending: 1 }]);
+  const res = (await s.del([{ root: 'movies', path: 'The Matrix (1999) {tmdb-603}' }])).json();
+  assert.equal(res.batchEpisodes, 1);
+  assert.deepEqual(s.t.ctx.batches.list().map((b) => b.kind), ['tv']);
+});
+
 test('Silo check: still listed, then gone once its scan has run, read fresh every time', async (ctx) => {
   const s = await setup(true);
   ctx.after(s.done);

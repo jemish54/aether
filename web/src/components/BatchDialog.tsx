@@ -4,6 +4,7 @@ import {
   BATCH_LANGUAGES,
   BATCH_RESOLUTIONS,
   DEFAULT_BATCH_PROFILE,
+  DEFAULT_MOVIE_PROFILE,
   type BatchProfile,
   type BatchResolution,
   type Episode,
@@ -34,6 +35,28 @@ const PRESETS: { id: string; label: string; hint: string; anime?: boolean; patch
   { id: 'dual', label: 'Anime, dub first', hint: 'English audio, then Japanese', anime: true, patch: { maxResolution: '1080p', maxSizeGb: 1.5, languages: ['English', 'Japanese'] } },
 ];
 
+/** A film is one big file, so the steps run higher. */
+const MOVIE_SIZE_STEPS: { label: string; gb: number | null }[] = [
+  { label: 'No limit', gb: null },
+  { label: '1 GB', gb: 1 },
+  { label: '2 GB', gb: 2 },
+  { label: '4 GB', gb: 4 },
+  { label: '8 GB', gb: 8 },
+  { label: '15 GB', gb: 15 },
+  { label: '30 GB', gb: 30 },
+];
+
+const MOVIE_PRESETS: { id: string; label: string; hint: string; anime?: boolean; patch: Partial<BatchProfile> }[] = [
+  { id: 'balanced', label: 'Balanced', hint: 'Best picture, up to 8 GB', patch: { maxSizeGb: 8 } },
+  { id: 'small', label: 'Small file', hint: '1080p at most, up to 2.5 GB, smallest first', patch: { maxResolution: '1080p', maxSizeGb: 2.5, prefer: 'size' } },
+  { id: 'hd', label: '1080p', hint: '1080p at most, up to 12 GB', patch: { maxResolution: '1080p', maxSizeGb: 12 } },
+  { id: 'uhd', label: '4K', hint: '4K only, no size limit', patch: { minResolution: '4K', maxSizeGb: null } },
+];
+
+/** Words in a release name that say something about a film's picture or sound. */
+const LOOK_TERMS = ['HDR', 'Dolby Vision', 'HEVC', 'Remux', 'BluRay', 'WEB-DL', 'Atmos'];
+const AVOID_TERMS = ['hardsub', 'dubbed', '3D'];
+
 const parseTerms = (text: string) =>
   [...new Set(text.split(',').map((t) => t.trim().slice(0, 40)).filter(Boolean))].slice(0, 12);
 
@@ -44,29 +67,32 @@ const parseGb = (text: string): number | null | undefined => {
 };
 
 export function BatchDialog({
+  movie = false,
   title,
   year,
   tmdbId,
-  seasons,
-  episodes,
+  seasons = [],
+  episodes = [],
   defaults,
   anime,
-  have,
-  pending,
-  initialSeasons,
+  have = () => false,
+  pending = () => false,
+  initialSeasons = [],
   onClose,
 }: {
+  /** A single film: no seasons or episodes to choose, and film-sized limits. */
+  movie?: boolean;
   title: string;
   year: string | null;
   tmdbId: number;
-  seasons: SeasonSummary[];
-  episodes: readonly Episode[];
+  seasons?: SeasonSummary[];
+  episodes?: readonly Episode[];
   defaults: BatchProfile;
   anime: boolean;
-  have: (season: number, episode: number) => boolean;
-  pending: (season: number, episode: number) => boolean;
+  have?: (season: number, episode: number) => boolean;
+  pending?: (season: number, episode: number) => boolean;
   /** Seasons ticked at the start (the one being viewed, or all). */
-  initialSeasons: number[];
+  initialSeasons?: number[];
   onClose: () => void;
 }) {
   const panel = useRef<HTMLDivElement>(null);
@@ -94,7 +120,16 @@ export function BatchDialog({
   const patch = (p: Partial<BatchProfile>) => setProfile((cur) => ({ ...cur, ...p }));
   const real = seasons.filter((s) => s.number > 0);
   const hasSpecials = seasons.some((s) => s.number === 0);
-  const plan = useMemo(() => planBatch(episodes, scope, have, pending), [episodes, scope, have, pending]);
+  const plan = useMemo(
+    () =>
+      movie
+        ? { items: [{ season: 0, episode: 0, title: title.slice(0, 300) }], total: 1, have: 0, unaired: 0, inFlight: 0, tooMany: false }
+        : planBatch(episodes, scope, have, pending),
+    [movie, title, episodes, scope, have, pending],
+  );
+  const presets = movie ? MOVIE_PRESETS : PRESETS;
+  const sizeSteps = movie ? MOVIE_SIZE_STEPS : SIZE_STEPS;
+  const baseProfile = movie ? DEFAULT_MOVIE_PROFILE : DEFAULT_BATCH_PROFILE;
   const oneSeason = scope.seasons.length === 1 && !scope.specials;
 
   const maxGb = parseGb(maxText);
@@ -104,7 +139,7 @@ export function BatchDialog({
   const ready = plan.items.length > 0 && !plan.tooMany && sizeOk && rangeOk && profile.protocols.length > 0;
 
   const applyPreset = (p: (typeof PRESETS)[number]) => {
-    const next: BatchProfile = { ...DEFAULT_BATCH_PROFILE, ...p.patch, retry: profile.retry };
+    const next: BatchProfile = { ...baseProfile, ...p.patch, retry: profile.retry };
     setProfile(next);
     setMaxText(next.maxSizeGb === null ? '' : String(next.maxSizeGb));
     setMinText('');
@@ -131,10 +166,10 @@ export function BatchDialog({
       avoidTerms: parseTerms(avoidText),
     };
     try {
-      const batch = await create.mutateAsync({ tmdbId, title, year, items: plan.items, profile: final, saveAsDefault: saveDefault });
+      const batch = await create.mutateAsync({ kind: movie ? 'movie' : 'tv', tmdbId, title, year, items: plan.items, profile: final, saveAsDefault: saveDefault });
       toast({
         tone: 'ok',
-        title: `Downloading ${batch.items.filter((i) => i.state !== 'skipped').length} episodes`,
+        title: movie ? `Downloading ${title}` : `Downloading ${batch.items.filter((i) => i.state !== 'skipped').length} episodes`,
         detail: `Following: ${describeProfile(final)}`,
         action: { label: 'Batches', run: () => openTransfers('batches') },
       });
@@ -164,7 +199,11 @@ export function BatchDialog({
             <h2 id={`${id}-h`} className="text-lg font-semibold tracking-tight">
               Download {title}
             </h2>
-            <p className="text-[13px] text-muted">Aether finds the best match for every episode, follows these rules, and keeps trying until each one has a working link.</p>
+            <p className="text-[13px] text-muted">
+              {movie
+                ? 'Aether finds the best match, follows these rules, and keeps trying until there is a working link.'
+                : 'Aether finds the best match for every episode, follows these rules, and keeps trying until each one has a working link.'}
+            </p>
           </div>
           <button type="button" onClick={onClose} aria-label="Close" className="grid size-9 shrink-0 place-items-center rounded-lg text-muted hover:bg-white/6 hover:text-ink">
             <X size={18} />
@@ -174,7 +213,7 @@ export function BatchDialog({
         <div className="flex flex-col gap-6 overflow-y-auto px-5 pb-4">
           <Group title="Start from">
             <div className="flex flex-wrap gap-1.5">
-              {PRESETS.filter((p) => !p.anime || anime).map((p) => (
+              {presets.filter((p) => !p.anime || anime).map((p) => (
                 <button key={p.id} type="button" title={p.hint} onClick={() => applyPreset(p)} className={chip(false)}>
                   {p.label}
                 </button>
@@ -185,6 +224,7 @@ export function BatchDialog({
             </div>
           </Group>
 
+          {!movie && (
           <Group title="What to download">
             <div className="flex flex-wrap gap-1.5" role="group" aria-label="Seasons">
               {real.map((s) => (
@@ -215,6 +255,7 @@ export function BatchDialog({
             <Toggle label="Skip episodes not aired yet" on={scope.skipUnaired} set={(v) => setScope((s) => ({ ...s, skipUnaired: v }))} />
             <Toggle label="Skip episodes already downloading" on={scope.skipInFlight} set={(v) => setScope((s) => ({ ...s, skipInFlight: v }))} />
           </Group>
+          )}
 
           <Group title="Quality">
             <div className="grid grid-cols-2 gap-3">
@@ -230,9 +271,9 @@ export function BatchDialog({
             </div>
           </Group>
 
-          <Group title="File size per episode">
+          <Group title={movie ? 'File size' : 'File size per episode'}>
             <div className="flex flex-wrap gap-1.5" role="group" aria-label="Largest file">
-              {SIZE_STEPS.map((s) => (
+              {sizeSteps.map((s) => (
                 <button key={s.label} type="button" aria-pressed={maxGb === s.gb} onClick={() => setSize(s.gb)} className={chip(maxGb === s.gb)}>
                   {s.label}
                 </button>
@@ -276,11 +317,17 @@ export function BatchDialog({
             {profile.protocols.includes('torrent') && (
               <Field label="Fewest seeders for a torrent" value={String(profile.minSeeders)} onChange={(v) => patch({ minSeeders: Math.min(10_000, Number(v.replace(/\D/g, '')) || 0) })} placeholder="0" />
             )}
-            <Toggle label="Keep to the same source across episodes, so the season looks alike" on={profile.consistent} set={(v) => patch({ consistent: v })} />
+            {!movie && <Toggle label="Keep to the same source across episodes, so the season looks alike" on={profile.consistent} set={(v) => patch({ consistent: v })} />}
           </Group>
 
           <Group title="Fine tuning" hint="Words are matched in the release name, comma separated.">
-            <Field label="Prefer (a release group, a codec)" value={preferText} onChange={setPreferText} placeholder="SubsPlease, HEVC" />
+            {movie && (
+              <>
+                <TermChips label="Prefer" terms={LOOK_TERMS} text={preferText} set={setPreferText} chip={chip} />
+                <TermChips label="Avoid" terms={AVOID_TERMS} text={avoidText} set={setAvoidText} chip={chip} />
+              </>
+            )}
+            <Field label="Prefer (a release group, a codec)" value={preferText} onChange={setPreferText} placeholder={movie ? 'YIFY, HEVC' : 'SubsPlease, HEVC'} />
             <Field label="Avoid" value={avoidText} onChange={setAvoidText} placeholder="hardsub, CAM" />
           </Group>
 
@@ -308,7 +355,15 @@ export function BatchDialog({
 
         <div className="flex flex-col gap-3 border-t border-hairline bg-canvas/60 px-5 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
           <p className="text-[13px] text-dim" aria-live="polite">
-            <b className="font-semibold text-ink">{plan.items.length}</b> {plan.items.length === 1 ? 'episode' : 'episodes'}
+            {movie ? (
+              <>
+                <b className="font-semibold text-ink">1 film</b> · {describeProfile({ ...profile, maxSizeGb: maxGb ?? null, minSizeGb: minGb ?? null })}
+              </>
+            ) : (
+              <>
+                <b className="font-semibold text-ink">{plan.items.length}</b> {plan.items.length === 1 ? 'episode' : 'episodes'}
+              </>
+            )}
             {plan.have > 0 && ` · ${plan.have} in Silo`}
             {plan.unaired > 0 && ` · ${plan.unaired} not aired`}
             {plan.inFlight > 0 && ` · ${plan.inFlight} already coming`}
@@ -328,6 +383,22 @@ export function BatchDialog({
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Words that can be switched on and off with a tap, kept in the comma-separated field below them. */
+function TermChips({ label, terms, text, set, chip }: { label: string; terms: string[]; text: string; set: (v: string) => void; chip: (on: boolean) => string }) {
+  const have = parseTerms(text);
+  const on = (t: string) => have.some((x) => x.toLowerCase() === t.toLowerCase());
+  return (
+    <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={label}>
+      <span className="w-12 text-xs text-muted">{label}</span>
+      {terms.map((t) => (
+        <button key={t} type="button" aria-pressed={on(t)} onClick={() => set((on(t) ? have.filter((x) => x.toLowerCase() !== t.toLowerCase()) : [...have, t]).join(', '))} className={chip(on(t))}>
+          {t}
+        </button>
+      ))}
     </div>
   );
 }

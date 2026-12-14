@@ -1,6 +1,6 @@
 import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import { Type } from 'typebox';
-import { BatchActionSchema, BatchDefaultsSchema, BatchSchema, BatchesSchema, NewBatchBodySchema } from '@aether/shared';
+import { BatchActionSchema, BatchDefaultsSchema, BatchSchema, BatchSizeLimitBodySchema, BatchesSchema, NewBatchBodySchema } from '@aether/shared';
 import type { AppContext } from '../context.js';
 
 const BatchId = Type.String({ pattern: '^b-[a-z0-9-]{1,40}$' });
@@ -18,12 +18,19 @@ export const batchRoutes: FastifyPluginAsyncTypebox<{ ctx: AppContext }> = async
     reply.status(201).send(await batches.create(req.body)),
   );
 
-  app.get('/batches/defaults', { schema: { response: { 200: BatchDefaultsSchema } } }, async () => ({ profile: batches.getDefaults() }));
+  app.get('/batches/defaults', { schema: { response: { 200: BatchDefaultsSchema } } }, async () => ({ profile: batches.getDefaults('tv'), movie: batches.getDefaults('movie') }));
 
   app.put('/batches/defaults', { schema: { body: BatchDefaultsSchema, response: { 200: BatchDefaultsSchema } } }, async (req) => {
-    await batches.setDefaults(req.body.profile);
-    return { profile: batches.getDefaults() };
+    await batches.setDefaults(req.body.profile, 'tv');
+    if (req.body.movie) await batches.setDefaults(req.body.movie, 'movie');
+    return { profile: batches.getDefaults('tv'), movie: batches.getDefaults('movie') };
   });
+
+  app.post(
+    '/batches/:id/size-limit',
+    { schema: { params: Id, body: BatchSizeLimitBodySchema, response: { 200: BatchSchema } } },
+    async (req) => batches.raiseSizeLimit(req.params.id, req.body.gb),
+  );
 
   app.post(
     '/batches/:id/:action',

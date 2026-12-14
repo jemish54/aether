@@ -97,6 +97,11 @@ export function useBatchActions() {
       onSuccess: () => void refresh(),
       onError: fail('That did not work'),
     }),
+    raiseSize: useMutation({
+      mutationFn: (v: { id: string; gb: number }) => send<Batch>('POST', `/batches/${v.id}/size-limit`, { gb: v.gb }),
+      onSuccess: () => void refresh(),
+      onError: fail('That did not work'),
+    }),
     remove: useMutation({
       mutationFn: (id: string) => send<{ ok: true }>('DELETE', `/batches/${id}`),
       onSuccess: () => void refresh(),

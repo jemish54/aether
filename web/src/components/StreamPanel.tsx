@@ -3,14 +3,14 @@ import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-quer
 import { Link } from '@tanstack/react-router';
 import { ArrowDownToLine, Check, KeyRound, LoaderCircle, RotateCw, Users } from 'lucide-react';
 import type { DownloadMedia, DownloadPreview, Stream } from '@aether/shared';
-import { compareByBest, compareByQuality, isSendable, pickBest } from '@aether/shared';
-import { send } from '../lib/api';
+import { compareByBest, compareByQuality, isSendable, pickBest, rankStreams } from '@aether/shared';
+import { batchDefaultsQuery, movieDefaultsQuery, send } from '../lib/api';
 import { downloadBody, sendToGopeed } from '../lib/downloads';
 import { useStreams, type StreamRun } from '../lib/streams';
 import { Chip } from './Chip';
 import { FullText } from './FullText';
 
-type Filter = 'all' | '4K' | '1080p' | '720p' | 'http' | 'hls' | 'torrent';
+type Filter = 'all' | 'rules' | '4K' | '1080p' | '720p' | 'http' | 'hls' | 'torrent';
 type Sort = 'best' | 'quality' | 'size';
 
 const FILTERS: { id: Filter; label: string; test: (s: Stream) => boolean }[] = [
@@ -60,14 +60,18 @@ export function StreamPanel({ media, heading }: { media: DownloadMedia | null; h
   }, [mediaKey]);
 
   const best = useMemo(() => pickBest(run.streams), [run.streams]);
+  // "My rules": what a one-click download would accept, from the same saved rules (films have their own).
+  const rules = useQuery(media?.type === 'movie' ? movieDefaultsQuery : batchDefaultsQuery);
+  const fits = useMemo(() => (rules.data ? new Set(rankStreams(run.streams, rules.data).picks.map((s) => s.id)) : null), [rules.data, run.streams]);
+  const filters = useMemo(() => (fits ? [FILTERS[0] as (typeof FILTERS)[number], { id: 'rules' as const, label: 'My rules', test: (s: Stream) => fits.has(s.id) }, ...FILTERS.slice(1)] : FILTERS), [fits]);
   const counts = useMemo(
-    () => Object.fromEntries(FILTERS.map((f) => [f.id, run.streams.filter(f.test).length])) as Record<Filter, number>,
-    [run.streams],
+    () => Object.fromEntries(filters.map((f) => [f.id, run.streams.filter(f.test).length])) as Record<Filter, number>,
+    [run.streams, filters],
   );
   const rows = useMemo(() => {
-    const test = FILTERS.find((f) => f.id === filter)?.test ?? (() => true);
+    const test = filters.find((f) => f.id === filter)?.test ?? (() => true);
     return run.streams.filter(test).sort(SORTS[sort].compare);
-  }, [run.streams, filter, sort]);
+  }, [run.streams, filters, filter, sort]);
 
   const selected = rows.find((s) => s.id === focused) ?? (best && rows.includes(best) ? best : rows.find(isSendable)) ?? null;
 
@@ -138,7 +142,7 @@ export function StreamPanel({ media, heading }: { media: DownloadMedia | null; h
               role="group"
               aria-label="Filter streams"
             >
-              {FILTERS.filter((f) => f.id === 'all' || counts[f.id] > 0).map((f) => (
+              {filters.filter((f) => f.id === 'all' || f.id === 'rules' || counts[f.id] > 0).map((f) => (
                 <button
                   key={f.id}
                   type="button"

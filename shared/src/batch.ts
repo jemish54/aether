@@ -76,6 +76,14 @@ export const DEFAULT_BATCH_PROFILE: BatchProfile = {
   retry: { everyMinutes: 5, maxAttempts: null },
 };
 
+/** A film is one big file, so the starting size limit is larger than for an episode. */
+export const DEFAULT_MOVIE_PROFILE: BatchProfile = {
+  ...DEFAULT_BATCH_PROFILE,
+  maxSizeGb: 8,
+  // One file: there is no season to keep looking alike.
+  consistent: false,
+};
+
 export const BATCH_LANGUAGES = [
   'English', 'Japanese', 'Hindi', 'Tamil', 'Telugu', 'Korean', 'Spanish', 'French', 'German', 'Italian',
   'Portuguese', 'Russian', 'Chinese', 'Arabic', 'Turkish', 'Thai',
@@ -109,14 +117,21 @@ export const BatchItemSchema = Type.Object({
   chosen: Nullable(Type.Object({ name: Type.String(), resolution: Type.String(), size: Nullable(Type.String()), provider: Type.String() })),
   /** Why it waits, was skipped or failed, in plain words. */
   note: Type.String(),
+  /** When only the size limit stands in the way: the smallest limit (GB) that would let something through. */
+  suggestGb: NullableNumber(0.05, 500),
 });
 export type BatchItem = Static<typeof BatchItemSchema>;
 
 export const BatchStatusSchema = Type.Union([Type.Literal('running'), Type.Literal('paused'), Type.Literal('done'), Type.Literal('cancelled')]);
 export type BatchStatus = Static<typeof BatchStatusSchema>;
 
+export const BatchKindSchema = Type.Union([Type.Literal('tv'), Type.Literal('movie')]);
+export type BatchKind = Static<typeof BatchKindSchema>;
+
 export const BatchSchema = Type.Object({
   id: Type.String(),
+  /** A series' episodes, or a single film (one item, season 0 episode 0). */
+  kind: BatchKindSchema,
   tmdbId: Type.Integer(),
   title: Type.String(),
   year: Nullable(Type.String()),
@@ -133,6 +148,8 @@ export const MAX_BATCH_ITEMS = 2000;
 
 export const NewBatchBodySchema = Type.Object(
   {
+    /** `tv` unless said. A `movie` batch has exactly one item. */
+    kind: Type.Optional(BatchKindSchema),
     tmdbId: Type.Integer({ minimum: 1 }),
     title: Type.String({ minLength: 1, maxLength: 500 }),
     year: Nullable(Type.String({ pattern: '^[0-9]{4}$' })),
@@ -160,7 +177,11 @@ export const BatchActionSchema = Type.Union([
 ]);
 export type BatchAction = Static<typeof BatchActionSchema>;
 
-export const BatchDefaultsSchema = Type.Object({ profile: BatchProfileSchema });
+/** The rules new batches start from: one set for series, one for films. */
+export const BatchDefaultsSchema = Type.Object({ profile: BatchProfileSchema, movie: Type.Optional(BatchProfileSchema) });
+
+/** Raise the size limit of a batch, so what it was waiting for can go through. */
+export const BatchSizeLimitBodySchema = Type.Object({ gb: Type.Number({ minimum: 0.05, maximum: 500 }) }, Strict);
 
 // ─── choosing a stream ──────────────────────────────────────────────────────
 
@@ -283,6 +304,18 @@ export function explainRejections(r: Ranked, profile: BatchProfile): string {
   add(r.rejected.avoided, 'with a word you avoid');
   add(r.rejected.tried, 'already tried');
   return `${r.considered} found, none usable${parts.length ? `: ${parts.join(', ')}` : ''}`;
+}
+
+/**
+ * When nothing passes only because of the size limit: the smallest limit, in GB (rounded up to a
+ * tenth), that would let a stream through. null when size is not what is in the way.
+ */
+export function suggestSizeGb(streams: readonly Stream[], profile: BatchProfile, ctx: RankContext = {}): number | null {
+  if (profile.maxSizeGb === null) return null;
+  const wider = rankStreams(streams, { ...profile, maxSizeGb: null }, ctx).picks;
+  const over = wider.flatMap((s) => (s.sizeBytes !== null && s.sizeBytes > (profile.maxSizeGb as number) * GB ? [s.sizeBytes] : []));
+  if (over.length === 0) return null;
+  return Math.ceil((Math.min(...over) / GB) * 10) / 10;
 }
 
 /** Waits between tries: the base, then 2x, 4x, up to 6x. */
