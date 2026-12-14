@@ -171,7 +171,7 @@ export function BatchDialog({
         tone: 'ok',
         title: movie ? `Downloading ${title}` : `Downloading ${batch.items.filter((i) => i.state !== 'skipped').length} episodes`,
         detail: `Following: ${describeProfile(final)}`,
-        action: { label: 'Batches', run: () => openTransfers('batches') },
+        action: { label: 'Transfers', run: () => openTransfers() },
       });
       onClose();
     } catch {

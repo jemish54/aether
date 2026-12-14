@@ -1,8 +1,6 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, Pause, Play, RotateCcw, Trash2, X } from 'lucide-react';
 import { isSettled, type Batch, type BatchItem, type BatchItemState } from '@aether/shared';
-import { batchesQuery } from '../lib/api';
 import { describeProfile, useBatchActions } from '../lib/batch';
 import { episodeCode } from '../lib/format';
 import { Chip } from './Chip';
@@ -30,25 +28,8 @@ const WORD: Record<BatchItemState, string> = {
   failed: 'Gave up',
 };
 
-export const liveBatches = (b: Batch[] | undefined) => (b ?? []).filter((x) => x.status === 'running' || x.status === 'paused');
-
-export function BatchList({ open }: { open: boolean }) {
-  const { data, isPending, isError } = useQuery({ ...batchesQuery(open), enabled: open });
-  if (isPending) return <p className="px-3 py-8 text-center text-[13px] text-muted">Loading…</p>;
-  if (isError) return <p className="px-3 py-8 text-center text-[13px] text-amber">Could not load batches.</p>;
-  if (data.length === 0) {
-    return <p className="px-3 py-8 text-center text-[13px] text-muted">No batches yet. Open a series or a film and choose Download.</p>;
-  }
-  return (
-    <ul className="flex flex-col gap-2">
-      {data.map((b) => (
-        <BatchCard key={b.id} batch={b} />
-      ))}
-    </ul>
-  );
-}
-
-function BatchCard({ batch }: { batch: Batch }) {
+/** `bare` leaves out the title, progress and cells (a Transfers card already shows them) and keeps the controls. */
+export function BatchCard({ batch, bare = false }: { batch: Batch; bare?: boolean }) {
   const [open, setOpen] = useState(false);
   const { act, retryItem, remove } = useBatchActions();
   const counted = batch.items.filter((i) => i.state !== 'skipped');
@@ -61,9 +42,11 @@ function BatchCard({ batch }: { batch: Batch }) {
   const only = batch.items[0];
   const { raiseSize } = useBatchActions();
 
+  const Shell = bare ? 'div' : 'li';
+
   return (
-    <li className="flex flex-col gap-3 rounded-xl bg-raised p-3.5 hairline">
-      <div className="flex items-start justify-between gap-3">
+    <Shell className={bare ? 'flex flex-col gap-3' : 'flex flex-col gap-3 rounded-xl bg-raised p-3.5 hairline'}>
+      <div className={bare ? 'hidden' : 'flex items-start justify-between gap-3'}>
         <div className="min-w-0">
           <p className="truncate font-medium">
             {batch.title}
@@ -80,12 +63,12 @@ function BatchCard({ batch }: { batch: Batch }) {
         </Chip>
       </div>
 
-      <div className="h-1.5 overflow-hidden rounded-full bg-white/8" role="progressbar" aria-valuenow={Math.round(pct * 100)} aria-valuemin={0} aria-valuemax={100} aria-label={`${batch.title} progress`}>
+      <div className={bare ? 'hidden' : 'h-1.5 overflow-hidden rounded-full bg-white/8'} role="progressbar" aria-valuenow={Math.round(pct * 100)} aria-valuemin={0} aria-valuemax={100} aria-label={`${batch.title} progress`}>
         <div className="h-full rounded-full bg-mint transition-[width] duration-500" style={{ width: `${pct * 100}%` }} />
       </div>
 
       {/* One cell per episode, in order, a row per season. */}
-      <div className={movie ? 'hidden' : 'flex flex-col gap-1.5'}>
+      <div className={movie || bare ? 'hidden' : 'flex flex-col gap-1.5'}>
         {seasons.map((s) => (
           <div key={s} className="flex items-center gap-2">
             <span className="w-8 shrink-0 font-mono text-[10px] text-muted">{s === 0 ? 'SP' : `S${String(s).padStart(2, '0')}`}</span>
@@ -140,7 +123,7 @@ function BatchCard({ batch }: { batch: Batch }) {
         {!finished && <Btn icon={<X size={13} />} onClick={() => act.mutate({ id: batch.id, action: 'cancel' })}>Cancel</Btn>}
         {finished && <Btn icon={<Trash2 size={13} />} onClick={() => remove.mutate(batch.id)}>Remove</Btn>}
       </div>
-    </li>
+    </Shell>
   );
 }
 

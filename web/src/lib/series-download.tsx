@@ -63,7 +63,7 @@ export function useSeriesDownload(detail: TitleDetail) {
         tone: 'ok',
         title: `Downloading ${batch.items.filter((i) => i.state !== 'skipped').length} episodes`,
         detail: `Following: ${describeProfile(profile)}`,
-        action: { label: 'Batches', run: () => openTransfers('batches') },
+        action: { label: 'Transfers', run: () => openTransfers() },
       });
     } catch {
       toast({ tone: 'error', title: 'Could not plan the download', detail: 'TMDB or the Aether server did not answer.' });

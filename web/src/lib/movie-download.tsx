@@ -38,7 +38,7 @@ export function useMovieDownload(detail: TitleDetail, inSilo: boolean) {
       return;
     }
     if (live) {
-      openTransfers('batches');
+      openTransfers();
       return;
     }
     if (inSilo && !anyway) {
@@ -49,7 +49,7 @@ export function useMovieDownload(detail: TitleDetail, inSilo: boolean) {
     try {
       const profile = await qc.fetchQuery(movieDefaultsQuery);
       await create.mutateAsync({ kind: 'movie', tmdbId: id, title: detail.title, year: detail.year, items, profile });
-      toast({ tone: 'ok', title: `Downloading ${detail.title}`, detail: `Following: ${describeProfile(profile)}`, action: { label: 'Batches', run: () => openTransfers('batches') } });
+      toast({ tone: 'ok', title: `Downloading ${detail.title}`, detail: `Following: ${describeProfile(profile)}`, action: { label: 'Transfers', run: () => openTransfers() } });
     } catch {
       /* the mutation already toasted the reason */
     } finally {

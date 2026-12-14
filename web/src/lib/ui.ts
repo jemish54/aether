@@ -11,21 +11,9 @@ export function setTransfersOpen(next: boolean | ((prev: boolean) => boolean)) {
   listeners.forEach((l) => l());
 }
 
-export type TransfersTab = 'active' | 'batches' | 'done';
-let wantedTab: TransfersTab | null = null;
-
-/** Opens the drawer, on a given tab. */
-export function openTransfers(tab?: TransfersTab) {
-  wantedTab = tab ?? null;
+/** Opens the drawer. The argument is accepted so older callers keep working: there is one list now. */
+export function openTransfers(_tab?: string) {
   setTransfersOpen(true);
-  listeners.forEach((l) => l());
-}
-
-/** The tab someone asked for when opening the drawer; read once. */
-export function takeWantedTab(): TransfersTab | null {
-  const t = wantedTab;
-  wantedTab = null;
-  return t;
 }
 
 export function useTransfersOpen(): boolean {
