@@ -246,7 +246,7 @@ export function BatchDialog({
             <Toggle label="Skip links that don’t say their size" on={profile.skipUnknownSize} set={(v) => patch({ skipUnknownSize: v })} />
           </Group>
 
-          <Group title="Audio language" hint="Tap in order of preference. Streams that name none of them still count, after the ones that do.">
+          <Group title="Audio language" hint="Tap in order of preference. Without the switch below, a stream in another language is still used when none match.">
             <div className="flex flex-wrap gap-1.5" role="group" aria-label="Languages">
               {BATCH_LANGUAGES.map((l) => {
                 const n = profile.languages.indexOf(l);
@@ -258,7 +258,7 @@ export function BatchDialog({
                 );
               })}
             </div>
-            {profile.languages.length > 0 && <Toggle label="Only these languages (skip streams that name others)" on={profile.onlyLanguages} set={(v) => patch({ onlyLanguages: v })} />}
+            {profile.languages.length > 0 && <Toggle label="Only these languages (skip streams in others, or that don’t say)" on={profile.onlyLanguages} set={(v) => patch({ onlyLanguages: v })} />}
           </Group>
 
           <Group title="Where from">

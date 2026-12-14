@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DEFAULT_BATCH_PROFILE, rankStreams, retryDelayMs, type BatchProfile, type DownloadBody, type Stream } from '@aether/shared';
+import { DEFAULT_BATCH_PROFILE, explainRejections, rankStreams, retryDelayMs, type BatchProfile, type DownloadBody, type Stream } from '@aether/shared';
 import { BatchService, type BatchDeps } from '../src/services/batches.js';
 import { makeApp } from './helpers.js';
 
@@ -71,14 +71,20 @@ test('broken links are never picked', () => {
   assert.equal(r.rejected.broken, 3);
 });
 
-test('languages: preferred ones rank first, "only" drops streams that name other languages', () => {
+test('languages: preferred ones rank first, "only" drops streams without the audio asked for', () => {
   const jp = stream({ languages: ['Japanese'], sizeBytes: 1 * GB });
   const en = stream({ languages: ['English'], sizeBytes: 2 * GB });
   const none = stream({ languages: [], sizeBytes: 3 * GB });
   assert.equal(rankStreams([en, jp, none], profile({ languages: ['Japanese'] })).picks[0], jp);
   const strict = rankStreams([en, jp, none], profile({ languages: ['Japanese'], onlyLanguages: true }));
-  assert.deepEqual(urls(strict), [jp.url, none.url], 'a stream that names no language is kept');
+  assert.deepEqual(urls(strict), [jp.url], 'a stream that names no language cannot be shown to have the audio');
   assert.equal(strict.rejected.language, 1);
+  assert.equal(strict.rejected.unlabeled, 1);
+  const multi = stream({ languages: ['Multi audio'], sizeBytes: 1 * GB });
+  const dual = stream({ languages: ['Dual audio'], sizeBytes: 1 * GB });
+  const strict2 = rankStreams([multi, dual], profile({ languages: ['Hindi'], onlyLanguages: true }));
+  assert.deepEqual(urls(strict2), [multi.url], 'multi audio may carry it; dual audio does not say which');
+  assert.match(explainRejections(rankStreams([en, none], profile({ languages: ['Hindi'], onlyLanguages: true })), profile({ languages: ['Hindi'], onlyLanguages: true })), /1 in other languages, 1 that do not name/);
 });
 
 test('prefer and avoid terms, size preference, consistency and tried links', () => {

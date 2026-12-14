@@ -38,7 +38,7 @@ export const BatchProfileSchema = Type.Object(
     minSeeders: Type.Integer({ minimum: 0, maximum: 10_000 }),
     /** Audio languages in order of preference, such as `Japanese`, `English`. Empty: no preference. */
     languages: Type.Array(Type.String({ minLength: 1, maxLength: 30 }), { maxItems: 12 }),
-    /** Skip streams that name other languages only. Streams that name none are kept. */
+    /** Require one of `languages` in the audio: skip streams that name other languages only, and streams that name none. */
     onlyLanguages: Type.Boolean(),
     /** Words that put a stream first (a release group, a codec) and words that rule one out. */
     preferTerms: Type.Array(Term, { maxItems: 12 }),
@@ -176,10 +176,12 @@ export interface Rejections {
   unknownSize: number;
   seeders: number;
   language: number;
+  /** Turned down because they do not say which audio languages they carry. */
+  unlabeled: number;
   avoided: number;
   tried: number;
 }
-const emptyRejections = (): Rejections => ({ broken: 0, protocol: 0, resolution: 0, tooBig: 0, tooSmall: 0, unknownSize: 0, seeders: 0, language: 0, avoided: 0, tried: 0 });
+const emptyRejections = (): Rejections => ({ broken: 0, protocol: 0, resolution: 0, tooBig: 0, tooSmall: 0, unknownSize: 0, seeders: 0, language: 0, unlabeled: 0, avoided: 0, tried: 0 });
 
 export interface Ranked {
   /** Best first. */
@@ -236,8 +238,9 @@ export function rankStreams(streams: readonly Stream[], profile: BatchProfile, c
       if (profile.minSizeGb !== null && s.sizeBytes < profile.minSizeGb * GB) return no('tooSmall');
     }
     if (s.protocol === 'torrent' && s.seeders !== null && s.seeders < profile.minSeeders) return no('seeders');
-    if (profile.onlyLanguages && profile.languages.length > 0 && s.languages.length > 0 && !speaks(s, profile.languages)) {
-      return no('language');
+    if (profile.onlyLanguages && profile.languages.length > 0 && !speaks(s, profile.languages)) {
+      // A stream that names no language (or only "Dual audio") cannot be shown to have the audio asked for.
+      return no(s.languages.length === 0 || s.languages.every((l) => /audio$/i.test(l) && l.toLowerCase() !== 'multi audio') ? 'unlabeled' : 'language');
     }
     return true;
   });
@@ -275,6 +278,7 @@ export function explainRejections(r: Ranked, profile: BatchProfile): string {
   add(r.rejected.protocol, 'of a source type you turned off');
   add(r.rejected.seeders, 'with too few seeders');
   add(r.rejected.language, 'in other languages');
+  add(r.rejected.unlabeled, 'that do not name their audio language');
   add(r.rejected.unknownSize, 'of unknown size');
   add(r.rejected.avoided, 'with a word you avoid');
   add(r.rejected.tried, 'already tried');
