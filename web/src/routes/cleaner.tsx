@@ -131,7 +131,10 @@ function CleanerPage() {
       void qc.invalidateQueries({ queryKey: ['transfers'] });
       const failed = res.results.filter((r) => !r.ok);
       toast({ tone: failed.length ? 'error' : 'ok', title: `Freed ${bytes(res.freedBytes)}`, detail: failed.length ? `${failed.length} could not be deleted` : `${gone.size} deleted${res.scan === 'failed' ? '. Silo could not be told to rescan' : ''}` });
-      if (failed.length) setResult(res);
+      void qc.invalidateQueries({ queryKey: ['silo'] });
+      void qc.invalidateQueries({ queryKey: ['batches'] });
+      // Stay open when there is more to say: kept items, stopped downloads, or Silo catching up.
+      if (failed.length || res.batchEpisodes > 0 || res.scan !== 'skipped') setResult(res);
       else setConfirming(false);
     },
     onError: (err) => {

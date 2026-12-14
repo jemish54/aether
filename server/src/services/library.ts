@@ -19,6 +19,9 @@ import {
   type LibraryDeleteBody,
   type LibraryDeleteResult,
   type LibraryFile,
+  type LibraryImpact,
+  type LibraryImpactBody,
+  type LibraryRemoval,
   type LibraryKind,
   type LibraryRoot,
   type LibraryTitle,
@@ -127,8 +130,24 @@ async function pool<T>(items: readonly T[], limit: number, fn: (item: T) => Prom
 
 const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
+/** A removal plus where it happened, until the parts of one title are merged. */
+interface Part extends LibraryRemoval {
+  root: LibraryRoot;
+  folder: string;
+}
+
+/** What else in Aether cares when library files go: the download batches that want those episodes. */
+export interface LibraryHooks {
+  /** Files went. Stops what is still queued for them. Returns how many episodes were touched. */
+  removed(removals: readonly LibraryRemoval[]): Promise<number>;
+  /** What `removed` would touch, without doing it. */
+  impact(removals: readonly LibraryRemoval[]): LibraryImpact;
+}
+
 export class LibraryService {
   log: { warn(obj: object, msg: string): void } = { warn() {} };
+  /** Set by the app once the batch engine exists. */
+  hooks: LibraryHooks | null = null;
 
   private meta: Record<string, Meta> = {};
   private enriching = 0;
@@ -328,6 +347,7 @@ export class LibraryService {
     const results: LibraryDeleteResult['results'] = [];
     const removedFolders: string[] = [];
     const done: { root: LibraryRoot; segments: string[]; logical: string }[] = [];
+    const parts: Part[] = [];
     const realRoots = new Map<LibraryRoot, string>();
 
     for (const { root, path } of body.items) {
@@ -370,7 +390,9 @@ export class LibraryService {
         fail('Still downloading: cancel or finish the download first');
         continue;
       }
-      const freedBytes = (await walk(target, '')).files.reduce((n, f) => n + f.sizeBytes, st.isFile() ? st.size : 0);
+      const walked = await walk(target, '');
+      const freedBytes = walked.files.reduce((n, f) => n + f.sizeBytes, st.isFile() ? st.size : 0);
+      const part = this.partOf(root, segments, st.isFile(), walked);
       try {
         await rm(target, { recursive: true, force: false });
       } catch (err) {
@@ -379,6 +401,7 @@ export class LibraryService {
       }
       results.push({ root, path, ok: true, freedBytes, error: null });
       done.push({ root, segments, logical });
+      parts.push(part);
       removedFolders.push(...(await this.tidy(realRoot, segments, root)));
     }
 
@@ -388,13 +411,65 @@ export class LibraryService {
       const { finished } = await this.transfers.downloadsUnder(logicalPaths);
       forgottenDownloads = await this.transfers.forgetFinished(finished);
     }
+    const removed = mergeParts(parts, removedFolders);
+    let batchEpisodes = 0;
+    if (removed.length > 0) {
+      // Downloads that still want these files must not bring them back.
+      batchEpisodes = await this.hooks?.removed(removed).catch((err: unknown) => (this.log.warn({ err }, 'library: could not update batches'), 0)) ?? 0;
+    }
     return {
       results,
+      removed,
+      batchEpisodes,
       freedBytes: results.reduce((n, r) => n + r.freedBytes, 0),
       removedFolders,
       forgottenDownloads,
       scan: await this.rescan(done),
     };
+  }
+
+  /** How a path under a media folder maps to a title, a season and episodes. */
+  private partOf(root: LibraryRoot, segments: readonly string[], isFile: boolean, walked: Walked): Part {
+    const folder = segments[0] as string;
+    const parsed = parseFolderName(folder);
+    const files = isFile ? [segments.join('/')] : walked.files.map((f) => [...segments, f.rel].join('/'));
+    const episodes: Part['episodes'] = [];
+    if (root === 'series') {
+      for (const rel of files) {
+        if (!isVideo(rel)) continue;
+        const e = episodeOf(rel);
+        if (e.season !== null && e.episode !== null) episodes.push({ season: e.season, episode: e.episode });
+      }
+    }
+    const seasonDir = root === 'series' && segments.length === 2 && !isFile ? /^(?:season|series|s)[ ._-]?(\d{1,3})$/i.exec(segments[1] as string) : null;
+    return {
+      root,
+      folder,
+      type: root === 'movies' ? 'movie' : 'tv',
+      tmdbId: parsed.tmdbId ?? this.meta[`${root}:${folder}`]?.tmdbId ?? null,
+      name: parsed.name,
+      year: parsed.year,
+      whole: segments.length === 1,
+      seasons: seasonDir ? [Number(seasonDir[1])] : [],
+      episodes,
+    };
+  }
+
+  /** What deleting these would also stop (batches still fetching them), without deleting anything. */
+  async impact(body: LibraryImpactBody): Promise<LibraryImpact> {
+    const parts: Part[] = [];
+    for (const { root, path } of body.items) {
+      const segments = path.split('/');
+      if (segments.some((s) => s === '' || s === '.' || s === '..' || s.includes('\0'))) continue;
+      const realRoot = await realpath(this.rootPath(root)).catch(() => undefined);
+      if (!realRoot) continue;
+      const target = join(realRoot, ...segments);
+      const st = await lstat(target).catch(() => null);
+      if (!st || st.isSymbolicLink()) continue;
+      parts.push(this.partOf(root, segments, st.isFile(), await walk(target, '')));
+    }
+    // A title whose every picked file is gone leaves its folder too, but the picks here are what counts.
+    return this.hooks?.impact(mergeParts(parts, [])) ?? { batches: [], pendingEpisodes: 0 };
   }
 
   /** Clears a parent folder left holding only artwork and subtitles; stops at the first one that holds more. */
@@ -420,8 +495,29 @@ export class LibraryService {
     const folders = [...new Set(done.map((d) => posix.join(this.rootPath(d.root), d.segments[0] ?? '')))];
     const scans = folders.length <= 3 ? folders : [undefined];
     const outcomes = await Promise.all(scans.map((f) => this.silo.scan(f)));
+    // "In Silo" answers are cached for minutes: forget them now and again once Silo has had time to scan.
+    this.silo.invalidate();
+    setTimeout(() => this.silo.invalidate(), 15_000).unref();
     return outcomes.every((o) => o.ok) ? 'queued' : 'failed';
   }
+}
+
+/** Parts of one title (several picks) become one removal; a folder tidied away counts as the whole title. */
+function mergeParts(parts: readonly Part[], removedFolders: readonly string[]): LibraryRemoval[] {
+  const by = new Map<string, Part>();
+  for (const p of parts) {
+    const k = `${p.root}:${p.folder}`;
+    const have = by.get(k);
+    if (!have) {
+      by.set(k, { ...p, seasons: [...p.seasons], episodes: [...p.episodes] });
+      continue;
+    }
+    have.whole ||= p.whole;
+    have.tmdbId ??= p.tmdbId;
+    for (const n of p.seasons) if (!have.seasons.includes(n)) have.seasons.push(n);
+    for (const e of p.episodes) if (!have.episodes.some((x) => x.season === e.season && x.episode === e.episode)) have.episodes.push(e);
+  }
+  return [...by.entries()].map(([k, { root: _root, folder: _folder, ...rest }]) => ({ ...rest, whole: rest.whole || removedFolders.includes(k) }));
 }
 
 /** A single loose file at the root, shaped like a walked folder. */

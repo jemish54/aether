@@ -87,8 +87,34 @@ export const LibraryDeletedItemSchema = Type.Object({
   error: Nullable(Type.String()),
 });
 
+/**
+ * What a delete took out of one title, in the terms Silo and the batch engine use: which show or
+ * film, and whether it went whole, by season, or episode by episode.
+ */
+export const LibraryRemovalSchema = Type.Object(
+  {
+    type: Type.Union([Type.Literal('movie'), Type.Literal('tv')]),
+    /** From the folder's `{tmdb-…}` tag or TMDB. Null-first so the serializer keeps null. */
+    tmdbId: Type.Union([Type.Null(), Type.Integer()]),
+    name: Type.String({ maxLength: 300 }),
+    year: Type.Union([Type.Null(), Type.String({ maxLength: 8 })]),
+    /** The whole title folder is gone. */
+    whole: Type.Boolean(),
+    /** Whole season folders that went. */
+    seasons: Type.Array(Type.Integer(), { maxItems: 500 }),
+    /** Single episodes that went (those inside a removed season are listed too). */
+    episodes: Type.Array(Type.Object({ season: Type.Integer(), episode: Type.Integer() }, { additionalProperties: false }), { maxItems: 5000 }),
+  },
+  { additionalProperties: false },
+);
+export type LibraryRemoval = Static<typeof LibraryRemovalSchema>;
+
 export const LibraryDeleteResultSchema = Type.Object({
   results: Type.Array(LibraryDeletedItemSchema),
+  /** What left each title, so Silo can be checked for it. */
+  removed: Type.Array(LibraryRemovalSchema),
+  /** Episodes in download batches that were stopped or marked deleted. */
+  batchEpisodes: Type.Integer(),
   freedBytes: Type.Number(),
   /** Empty title folders removed after their last video went. */
   removedFolders: Type.Array(Type.String()),
@@ -99,3 +125,28 @@ export const LibraryDeleteResultSchema = Type.Object({
 export type LibraryDeleteResult = Static<typeof LibraryDeleteResultSchema>;
 
 export const VIDEO_EXTENSIONS = ['mkv', 'mp4', 'm4v', 'avi', 'mov', 'wmv', 'ts', 'm2ts', 'webm', 'mpg', 'mpeg', 'flv', 'iso'] as const;
+
+export const LibraryImpactBodySchema = Type.Object(
+  {
+    items: Type.Array(Type.Object({ root: LibraryRootSchema, path: Type.String({ minLength: 1, maxLength: 1024 }) }, { additionalProperties: false }), { minItems: 1, maxItems: 500 }),
+  },
+  { additionalProperties: false },
+);
+export type LibraryImpactBody = Static<typeof LibraryImpactBodySchema>;
+
+/** What deleting would do beyond the disk: download batches that still want these episodes. */
+export const LibraryImpactSchema = Type.Object({
+  batches: Type.Array(Type.Object({ id: Type.String(), title: Type.String(), pending: Type.Integer() })),
+  pendingEpisodes: Type.Integer(),
+});
+export type LibraryImpact = Static<typeof LibraryImpactSchema>;
+
+export const SiloCheckBodySchema = Type.Object({ items: Type.Array(LibraryRemovalSchema, { minItems: 1, maxItems: 500 }) }, { additionalProperties: false });
+export type SiloCheckBody = Static<typeof SiloCheckBodySchema>;
+
+/** Whether Silo still lists what was deleted. `unknown` when it cannot be told (no TMDB id, no Silo API). */
+export const SiloCheckSchema = Type.Object({
+  configured: Type.Boolean(),
+  items: Type.Array(Type.Object({ name: Type.String(), state: Type.Union([Type.Literal('gone'), Type.Literal('listed'), Type.Literal('unknown')]) })),
+});
+export type SiloCheck = Static<typeof SiloCheckSchema>;

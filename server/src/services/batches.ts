@@ -25,6 +25,8 @@ import {
   type DownloadBody,
   type DownloadCreated,
   type NewBatchBody,
+  type LibraryImpact,
+  type LibraryRemoval,
   type Stream,
   type StreamQuery,
 } from '@aether/shared';
@@ -66,6 +68,9 @@ export interface BatchDeps {
   now?: () => number;
 }
 
+const norm = (v: string) => v.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+/** The library's delete marks an episode skipped from outside `work`, which TypeScript cannot see. */
+const dropped = (i: { state: string; note: string }) => i.state === 'skipped' && i.note === 'Deleted from the library';
 const key = (b: { id: string }, i: { season: number; episode: number }) => `${b.id}:${i.season}:${i.episode}`;
 const minutes = (ms: number) => (ms >= 90 * 60_000 ? `${Math.round(ms / 3_600_000)} h` : `${Math.max(1, Math.round(ms / 60_000))} min`);
 
@@ -260,6 +265,72 @@ export class BatchService {
     await this.save();
   }
 
+  // ── the library changed ───────────────────────────────────────────────────
+
+  /** Does a removal from the library concern this batch? By TMDB id; by name and year when the folder has none. */
+  private concerns(b: StoredBatch, r: LibraryRemoval): boolean {
+    if (r.type !== 'tv') return false;
+    if (r.tmdbId !== null) return b.tmdbId === r.tmdbId;
+    return norm(b.title) === norm(r.name) && (!b.year || !r.year || b.year === r.year);
+  }
+
+  /** The episodes of a batch that a removal took away or made pointless to fetch. */
+  private affected(b: StoredBatch, r: LibraryRemoval): StoredItem[] {
+    if (r.whole) return b.items;
+    return b.items.filter((i) => r.seasons.includes(i.season) || r.episodes.some((e) => e.season === i.season && e.episode === i.episode));
+  }
+
+  /** What a delete would stop: episodes still waiting to be fetched, per batch. */
+  libraryImpact(removals: readonly LibraryRemoval[]): LibraryImpact {
+    const batches: LibraryImpact['batches'] = [];
+    for (const b of this.batches) {
+      const pending = new Set<StoredItem>();
+      for (const r of removals) if (this.concerns(b, r)) for (const i of this.affected(b, r)) if (!isSettled(i.state)) pending.add(i);
+      if (pending.size > 0) batches.push({ id: b.id, title: b.title, pending: pending.size });
+    }
+    return { batches, pendingEpisodes: batches.reduce((n, x) => n + x.pending, 0) };
+  }
+
+  /**
+   * Files were deleted from the library: stop fetching what is no longer wanted, and say so on
+   * the rest. A whole title takes its batch with it; episodes and seasons are marked deleted
+   * (and can be asked for again with Retry). Returns how many episodes were touched.
+   */
+  async libraryRemoved(removals: readonly LibraryRemoval[]): Promise<number> {
+    let touched = 0;
+    let changed = false;
+    for (const b of [...this.batches]) {
+      const hit = removals.filter((r) => this.concerns(b, r));
+      if (hit.length === 0) continue;
+      const whole = hit.some((r) => r.whole);
+      const items = new Set(hit.flatMap((r) => this.affected(b, r)));
+      for (const i of items) {
+        // A download still running was refused by the delete itself; only settled or waiting ones get here.
+        if (i.state === 'downloading') continue;
+        touched++;
+        i.state = 'skipped';
+        i.note = 'Deleted from the library';
+        i.nextAt = null;
+        i.taskId = null;
+      }
+      changed = true;
+      if (whole) {
+        this.aborts.get(b.id)?.abort();
+        this.aborts.delete(b.id);
+        this.batches = this.batches.filter((x) => x !== b);
+      } else if (b.items.every((i) => i.state === 'skipped')) {
+        // Nothing of this batch is left on disk or wanted.
+        this.aborts.get(b.id)?.abort();
+        this.aborts.delete(b.id);
+        this.batches = this.batches.filter((x) => x !== b);
+      } else {
+        this.finishBatches();
+      }
+    }
+    if (changed) await this.save();
+    return touched;
+  }
+
   private reset(i: StoredItem): void {
     i.state = 'queued';
     i.attempts = 0;
@@ -367,14 +438,20 @@ export class BatchService {
       }
       const ranked = rankStreams(streams, b.profile, { tried: new Set(i.tried), anchorProvider: b.anchor });
       let lastError = '';
+      if (dropped(i)) return;
       for (const stream of ranked.picks.slice(0, LINKS_PER_PASS)) {
-        if (signal.aborted) break;
+        if (signal.aborted || dropped(i)) break;
         i.state = 'sending';
         try {
           const created = await this.deps.transfers.create({
             media: { type: 'tv', tmdbId: b.tmdbId, title: b.title, year: b.year, season: i.season, episode: i.episode },
             stream: toDownloadStream(stream),
           });
+          if (dropped(i)) {
+            // The episode was deleted from the library while this was being sent.
+            await this.deps.transfers.action(created.taskId, 'remove').catch(() => {});
+            return;
+          }
           i.taskId = created.taskId;
           i.chosenUrl = stream.url;
           i.chosenProvider = stream.provider;
@@ -404,6 +481,7 @@ export class BatchService {
 
   /** An attempt came to nothing: wait and try again, or give up when the profile says so. */
   private fail(b: StoredBatch, i: StoredItem, reason: string, delayMs?: number): void {
+    if (dropped(i)) return;
     i.attempts++;
     const max = b.profile.retry.maxAttempts;
     if (max !== null && i.attempts >= max) {

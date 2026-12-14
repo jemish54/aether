@@ -82,5 +82,6 @@ export async function createContext(env: Env, envVars: Record<string, string | u
   };
   const batches = await BatchService.open(env.dataDir, { gopeed, transfers, search });
   const library = await LibraryService.open(env.dataDir, settings, tmdb, transfers, silo);
+  library.hooks = { removed: (r) => batches.libraryRemoved(r), impact: (r) => batches.libraryImpact(r) };
   return { env, config, home, plugins, tmdb, silo, gopeed, transfers, batches, library, events, providerConcurrency };
 }

@@ -4,7 +4,7 @@
  *   so a small index of TMDB ids is built from /Items and cached (the Jellyseerr pattern).
  * - Scans use the native API: a path scan, falling back to scanning every library.
  */
-import type { MediaType, ScanResult, Settings, SiloLookup, SiloSeries } from '@aether/shared';
+import type { LibraryRemoval, MediaType, ScanResult, Settings, SiloCheck, SiloLookup, SiloSeries } from '@aether/shared';
 import { libraryKey } from '@aether/shared';
 import { requestJson, UpstreamError } from '../lib/http.js';
 import { TtlCache } from '../lib/lru.js';
@@ -108,6 +108,37 @@ export class SiloService {
       result[key] = index.has(key);
     }
     return { configured: true, items: result };
+  }
+
+  /**
+   * Does Silo still list what was deleted? Reads Silo afresh (never the cache), since the point is
+   * to see whether its scan took the entries away. Titles without a TMDB id cannot be told.
+   */
+  async verifyRemoved(removals: readonly LibraryRemoval[]): Promise<SiloCheck> {
+    const label = (r: LibraryRemoval) =>
+      r.whole ? r.name : r.seasons.length > 0 ? `${r.name} · season ${r.seasons.join(', ')}` : `${r.name} · ${r.episodes.length} episode${r.episodes.length === 1 ? '' : 's'}`;
+    if (!this.lookupConfigured) return { configured: false, items: removals.map((r) => ({ name: label(r), state: 'unknown' as const })) };
+    this.invalidate();
+    const index = await this.loadIndex();
+    const items: SiloCheck['items'] = [];
+    for (const r of removals) {
+      const name = label(r);
+      if (r.tmdbId === null) {
+        items.push({ name, state: 'unknown' });
+      } else if (!index.has(libraryKey(r.type, r.tmdbId))) {
+        items.push({ name, state: 'gone' });
+      } else if (r.whole) {
+        items.push({ name, state: 'listed' });
+      } else if (r.type === 'movie') {
+        // Part of a film's folder: Silo keeps listing the film, and that is right.
+        items.push({ name, state: 'unknown' });
+      } else {
+        const { seasons } = await this.series(r.tmdbId);
+        const still = r.seasons.some((n) => (seasons[String(n)]?.length ?? 0) > 0) || r.episodes.some((e) => seasons[String(e.season)]?.includes(e.episode));
+        items.push({ name, state: still ? 'listed' : 'gone' });
+      }
+    }
+    return { configured: true, items };
   }
 
   async series(tmdbId: number): Promise<SiloSeries> {
