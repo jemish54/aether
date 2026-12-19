@@ -13,19 +13,19 @@
     "@types/crypto-js": "^4.2.2",
     "@types/node": "^22.20.7",
     "esbuild": "^0.28.2",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^7.0.2"
   },
   "dependencies": {
     "@aether/shared": "^0.1.0",
     "@fastify/static": "^11.0.0",
-    "@fastify/type-provider-typebox": "^6.3.0",
+    "@fastify/type-provider-typebox": "^6.3.1",
     "ajv-formats": "^3.0.1",
     "axios": "^1.22.0",
     "cheerio": "^1.2.0",
     "crypto-js": "^4.2.0",
-    "fastify": "^5.12.8",
+    "fastify": "^5.12.10",
     "parse-torrent-title": "^3.0.1",
-    "typebox": "^1.4.8"
+    "typebox": "^1.4.9"
   }
 }
