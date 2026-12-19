@@ -10,7 +10,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "typebox": "^1.4.8"
+    "typebox": "^1.4.9"
   },
   "devDependencies": {
     "typescript": "^7.0.2"
