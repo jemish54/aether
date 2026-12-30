@@ -1,8 +1,8 @@
 import { useCallback, useMemo, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { TitleDetail } from '@aether/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { normalizeProviders, type BatchProfile, type TitleDetail } from '@aether/shared';
 import { BatchDialog } from '../components/BatchDialog';
-import { allEpisodesQuery, batchDefaultsQuery, batchesQuery, siloSeriesQuery, transfersQuery } from './api';
+import { ApiRequestError, allEpisodesQuery, batchDefaultsQuery, batchesQuery, send, seriesProvidersQuery, siloSeriesQuery, transfersQuery } from './api';
 import { defaultScope, describeProfile, planBatch, useBatchActions } from './batch';
 import { toast } from './toast';
 import { openTransfers } from './ui';
@@ -18,9 +18,33 @@ export function useSeriesDownload(detail: TitleDetail) {
   const transfers = useQuery(transfersQuery(false));
   const batches = useQuery(batchesQuery(false));
   const defaults = useQuery(batchDefaultsQuery);
+  const pinnedQuery = useQuery(seriesProvidersQuery(id));
+  const seriesProviders = pinnedQuery.data ?? [];
   const { create } = useBatchActions();
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<{ seasons: number[]; episodes: Awaited<ReturnType<typeof loadEpisodes>> } | null>(null);
+
+  const saveProviders = useMutation({
+    mutationFn: (providers: string[]) => send<{ providers: string[] }>('PUT', `/series/${id}/providers`, { providers: normalizeProviders(providers) }),
+    onSuccess: (res) => {
+      qc.setQueryData(['series-providers', id], res.providers);
+    },
+    onError: (err) => {
+      toast({ tone: 'error', title: 'Could not save providers', detail: err instanceof ApiRequestError ? err.message : 'Could not reach the Aether server' });
+    },
+  });
+
+  const setSeriesProviders = useCallback(
+    async (providers: string[]) => {
+      await saveProviders.mutateAsync(providers);
+    },
+    [saveProviders],
+  );
+
+  const effectiveDefaults: BatchProfile | undefined = useMemo(() => {
+    if (!defaults.data) return undefined;
+    return seriesProviders.length > 0 ? { ...defaults.data, providers: seriesProviders } : defaults.data;
+  }, [defaults.data, seriesProviders]);
 
   const have = useCallback((s: number, e: number) => (silo.data?.seasons[String(s)] ?? []).includes(e), [silo.data]);
   // Episodes already with Gopeed, or in a batch that has not finished them.
@@ -48,7 +72,12 @@ export function useSeriesDownload(detail: TitleDetail) {
     if (busy) return;
     setBusy(true);
     try {
-      const [episodes, profile] = await Promise.all([loadEpisodes(), qc.fetchQuery(batchDefaultsQuery)]);
+      const [episodes, baseProfile, pinned] = await Promise.all([
+        loadEpisodes(),
+        qc.fetchQuery(batchDefaultsQuery),
+        qc.fetchQuery(seriesProvidersQuery(id)),
+      ]);
+      const profile: BatchProfile = pinned.length > 0 ? { ...baseProfile, providers: pinned } : baseProfile;
       const plan = planBatch(episodes, defaultScope(seasons), have, pending);
       if (customize || plan.tooMany) {
         setDialog({ seasons, episodes });
@@ -72,21 +101,31 @@ export function useSeriesDownload(detail: TitleDetail) {
     }
   }
 
-  const dialogEl = dialog && defaults.data ? (
+  const dialogEl = dialog && effectiveDefaults ? (
     <BatchDialog
       title={detail.title}
       year={detail.year}
       tmdbId={id}
       seasons={detail.seasons}
       episodes={dialog.episodes}
-      defaults={defaults.data}
+      defaults={effectiveDefaults}
       anime={detail.anime}
       have={have}
       pending={pending}
       initialSeasons={dialog.seasons}
+      onSaveSeriesProviders={setSeriesProviders}
       onClose={() => setDialog(null)}
     />
   ) : null;
 
-  return { start, busy, dialog: dialogEl, realSeasons, rules: defaults.data ? describeProfile(defaults.data) : '', pending };
+  return {
+    start,
+    busy,
+    dialog: dialogEl,
+    realSeasons,
+    rules: effectiveDefaults ? describeProfile(effectiveDefaults) : '',
+    pending,
+    seriesProviders,
+    setSeriesProviders: (providers: string[]) => void setSeriesProviders(providers),
+  };
 }

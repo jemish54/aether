@@ -1,11 +1,30 @@
 import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import { Type } from 'typebox';
-import { PluginsStateSchema, RefreshResultSchema, StreamQuerySchema, type StreamEvents } from '@aether/shared';
+import {
+  normalizeProviders,
+  PluginsStateSchema,
+  RefreshResultSchema,
+  SeriesProvidersSchema,
+  StreamQuerySchema,
+  type StreamEvents,
+} from '@aether/shared';
 import { normalizeManifestUrl } from '../config/store.js';
 import type { AppContext } from '../context.js';
 import { runStreams } from '../plugins/runner.js';
 
 const KeyParams = Type.Object({ key: Type.String({ minLength: 3, maxLength: 4096 }) });
+const SeriesIdParams = Type.Object({ tmdbId: Type.Integer({ minimum: 1, maximum: 10_000_000_000 }) });
+const StreamRouteQuerySchema = Type.Intersect([
+  StreamQuerySchema,
+  Type.Object({
+    provider: Type.Optional(
+      Type.Union([
+        Type.String({ minLength: 1, maxLength: 120 }),
+        Type.Array(Type.String({ minLength: 1, maxLength: 120 }), { maxItems: 50 }),
+      ]),
+    ),
+  }),
+]);
 
 function notFound(key: string) {
   return Object.assign(new Error(`Provider ${key} not found`), { statusCode: 404, code: 'PROVIDER_NOT_FOUND' });
@@ -100,9 +119,22 @@ export const pluginRoutes: FastifyPluginAsyncTypebox<{ ctx: AppContext }> = asyn
     },
   );
 
+  app.get('/series/:tmdbId/providers', { schema: { params: SeriesIdParams, response: { 200: SeriesProvidersSchema } } }, async (req) => ({
+    providers: ctx.seriesProviders.get(req.params.tmdbId),
+  }));
+
+  app.put(
+    '/series/:tmdbId/providers',
+    { schema: { params: SeriesIdParams, body: SeriesProvidersSchema, response: { 200: SeriesProvidersSchema } } },
+    async (req) => ({ providers: await ctx.seriesProviders.set(req.params.tmdbId, req.body.providers) }),
+  );
+
   /** Server-sent events: each provider's streams arrive as soon as it answers. */
-  app.get('/streams', { schema: { querystring: StreamQuerySchema } }, async (req, reply) => {
+  app.get('/streams', { schema: { querystring: StreamRouteQuerySchema } }, async (req, reply) => {
     const q = req.query;
+    const providers = normalizeProviders(
+      q.provider === undefined ? undefined : Array.isArray(q.provider) ? q.provider : [q.provider],
+    );
     if (q.type === 'tv' && (q.season === undefined || q.episode === undefined)) {
       throw Object.assign(new Error('season and episode are required for tv'), { statusCode: 400, code: 'BAD_REQUEST' });
     }
@@ -132,6 +164,7 @@ export const pluginRoutes: FastifyPluginAsyncTypebox<{ ctx: AppContext }> = asyn
         signal: abort.signal,
         emit,
         concurrency: ctx.providerConcurrency,
+        providers,
         imdbId: async () => (await tmdb.detail(q.type, Number(q.tmdbId))).imdbId,
         log: {
           debug: (m) => req.log.debug(m),

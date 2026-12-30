@@ -281,6 +281,14 @@ export const pluginsQuery = queryOptions({
   queryFn: () => api<PluginsState>('/plugins'),
 });
 
+export const seriesProvidersQuery = (tmdbId: number) =>
+  queryOptions({
+    queryKey: ['series-providers', tmdbId],
+    queryFn: async () => (await api<{ providers: string[] }>(`/series/${tmdbId}/providers`)).providers,
+    staleTime: 60_000,
+    retry: false,
+  });
+
 /** What is on the media disk now. Looks again while TMDB posters are still being fetched. */
 export const libraryQuery = queryOptions({
   queryKey: ['library'],

@@ -65,8 +65,8 @@ export interface BatchDeps {
     create(body: DownloadBody): Promise<DownloadCreated>;
     action(id: string, action: 'remove'): Promise<void>;
   };
-  /** Runs every provider for one episode and returns what they found. */
-  search(query: StreamQuery, signal: AbortSignal): Promise<Stream[]>;
+  /** Runs every provider (or only `providers` when specified) for one episode and returns what they found. */
+  search(query: StreamQuery, signal: AbortSignal, providers?: readonly string[]): Promise<Stream[]>;
   log?: { info(obj: object, msg: string): void; warn(obj: object, msg: string): void };
   now?: () => number;
 }
@@ -460,6 +460,7 @@ export class BatchService {
       const streams = await this.deps.search(
         b.kind === 'movie' ? { tmdbId: String(b.tmdbId), type: 'movie' } : { tmdbId: String(b.tmdbId), type: 'tv', season: i.season, episode: i.episode },
         signal,
+        b.profile.providers,
       );
       if (signal.aborted || b.status !== 'running' || !this.batches.includes(b)) {
         if (!isSettled(i.state)) i.state = 'queued';

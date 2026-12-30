@@ -7,6 +7,8 @@ export interface StreamTarget {
   tmdbId: number;
   season?: number;
   episode?: number;
+  /** Restrict search to these providers (names, matched case-insensitively). */
+  providers?: string[];
 }
 
 export type ProviderState = { key: string; name: string; state: 'pending' | 'ok' | 'error' | 'timeout'; count: number; ms?: number; error?: string };
@@ -23,7 +25,10 @@ export interface StreamRun {
 
 const EMPTY: StreamRun = { status: 'idle', providers: [], streams: [], timeoutMs: 0, startedAt: 0 };
 
-export const targetKey = (t: StreamTarget) => `${t.type}:${t.tmdbId}:${t.season ?? ''}:${t.episode ?? ''}`;
+const providersKey = (list?: readonly string[]) =>
+  list?.length ? [...new Set(list.map((p) => p.trim().toLowerCase()).filter(Boolean))].sort().join(',') : '';
+
+export const targetKey = (t: StreamTarget) => `${t.type}:${t.tmdbId}:${t.season ?? ''}:${t.episode ?? ''}:${providersKey(t.providers)}`;
 export const targetReady = (t: StreamTarget) => t.type === 'movie' || (t.season !== undefined && t.episode !== undefined);
 
 function streamsUrl(t: StreamTarget): string {
@@ -31,6 +36,9 @@ function streamsUrl(t: StreamTarget): string {
   if (t.type === 'tv') {
     q.set('season', String(t.season));
     q.set('episode', String(t.episode));
+  }
+  for (const p of t.providers ?? []) {
+    if (p.trim()) q.append('provider', p.trim());
   }
   return `/api/streams?${q}`;
 }

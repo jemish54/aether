@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { ArrowDownToLine, Check, KeyRound, LoaderCircle, RotateCw, Users } from 'lucide-react';
+import { ArrowDownToLine, Check, KeyRound, Layers, LoaderCircle, RotateCw, Users, X } from 'lucide-react';
 import type { DownloadMedia, DownloadPreview, Stream } from '@aether/shared';
-import { compareByBest, compareByQuality, isSendable, pickBest, rankStreams } from '@aether/shared';
+import { compareByBest, compareByQuality, isSendable, matchesProviders, normalizeProviders, pickBest, rankStreams } from '@aether/shared';
 import { batchDefaultsQuery, movieDefaultsQuery, send } from '../lib/api';
 import { downloadBody, sendToGopeed } from '../lib/downloads';
 import { useStreams, type StreamRun } from '../lib/streams';
 import { Chip } from './Chip';
 import { FullText } from './FullText';
+import { ProviderPicker } from './ProviderPicker';
 
 type Filter = 'all' | 'rules' | '4K' | '1080p' | '720p' | 'http' | 'hls' | 'torrent';
 type Sort = 'best' | 'quality' | 'size';
@@ -29,13 +30,30 @@ const SORTS: Record<Sort, { label: string; compare: (a: Stream, b: Stream) => nu
 };
 const PROTOCOL_LABEL = { http: 'Direct', hls: 'HLS', torrent: 'Torrent', dash: 'DASH' } as const;
 
-export function StreamPanel({ media, heading }: { media: DownloadMedia | null; heading: string }) {
+export function StreamPanel({
+  media,
+  heading,
+  selectedProviders = [],
+  onChangeProviders,
+}: {
+  media: DownloadMedia | null;
+  heading: string;
+  /** Providers pinned for this series (empty: search all enabled providers). */
+  selectedProviders?: string[];
+  onChangeProviders?: (providers: string[]) => void;
+}) {
   const qc = useQueryClient();
   const [nonce, setNonce] = useState(0);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const pinned = useMemo(() => normalizeProviders(selectedProviders), [selectedProviders]);
   const target = media
-    ? { type: media.type, tmdbId: media.tmdbId, season: media.season, episode: media.episode }
+    ? { type: media.type, tmdbId: media.tmdbId, season: media.season, episode: media.episode, providers: pinned }
     : { type: 'tv' as const, tmdbId: 0 };
   const run = useStreams(target, nonce);
+  const visibleStreams = useMemo(
+    () => (pinned.length > 0 ? run.streams.filter((s) => matchesProviders(s, pinned)) : run.streams),
+    [run.streams, pinned],
+  );
   const [filter, setFilter] = useState<Filter>('all');
   const [sort, setSort] = useState<Sort>('best');
   const [focused, setFocused] = useState<string | null>(null);
@@ -59,19 +77,23 @@ export function StreamPanel({ media, heading }: { media: DownloadMedia | null; h
     setUnfolded(new Set());
   }, [mediaKey]);
 
-  const best = useMemo(() => pickBest(run.streams), [run.streams]);
+  const best = useMemo(() => pickBest(visibleStreams), [visibleStreams]);
   // "My rules": what a one-click download would accept, from the same saved rules (films have their own).
   const rules = useQuery(media?.type === 'movie' ? movieDefaultsQuery : batchDefaultsQuery);
-  const fits = useMemo(() => (rules.data ? new Set(rankStreams(run.streams, rules.data).picks.map((s) => s.id)) : null), [rules.data, run.streams]);
+  const effectiveRules = useMemo(
+    () => (rules.data ? (pinned.length > 0 ? { ...rules.data, providers: pinned } : rules.data) : null),
+    [rules.data, pinned],
+  );
+  const fits = useMemo(() => (effectiveRules ? new Set(rankStreams(visibleStreams, effectiveRules).picks.map((s) => s.id)) : null), [effectiveRules, visibleStreams]);
   const filters = useMemo(() => (fits ? [FILTERS[0] as (typeof FILTERS)[number], { id: 'rules' as const, label: 'My rules', test: (s: Stream) => fits.has(s.id) }, ...FILTERS.slice(1)] : FILTERS), [fits]);
   const counts = useMemo(
-    () => Object.fromEntries(filters.map((f) => [f.id, run.streams.filter(f.test).length])) as Record<Filter, number>,
-    [run.streams, filters],
+    () => Object.fromEntries(filters.map((f) => [f.id, visibleStreams.filter(f.test).length])) as Record<Filter, number>,
+    [visibleStreams, filters],
   );
   const rows = useMemo(() => {
     const test = filters.find((f) => f.id === filter)?.test ?? (() => true);
-    return run.streams.filter(test).sort(SORTS[sort].compare);
-  }, [run.streams, filters, filter, sort]);
+    return visibleStreams.filter(test).sort(SORTS[sort].compare);
+  }, [visibleStreams, filters, filter, sort]);
 
   const selected = rows.find((s) => s.id === focused) ?? (best && rows.includes(best) ? best : rows.find(isSendable)) ?? null;
 
@@ -127,14 +149,41 @@ export function StreamPanel({ media, heading }: { media: DownloadMedia | null; h
       className="flex min-h-[360px] min-w-0 flex-[999_1_560px] scroll-mt-36 flex-col rounded-2xl bg-surface outline-none hairline sm:scroll-mt-24"
     >
       <div className="flex flex-col gap-3.5 border-b border-hairline px-4 pt-[18px] pb-3.5 sm:px-5">
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
           <h2 className="min-w-0 max-w-full text-lg font-semibold tracking-tight">
             <FullText text={heading} label="title" />
           </h2>
           {media && <RunStatus run={run} onRetry={() => setNonce((n) => n + 1)} />}
+          {media && onChangeProviders && (
+            <div className="flex items-center gap-1 sm:ml-auto">
+              <button
+                type="button"
+                onClick={() => setPickerOpen(true)}
+                className={`flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium hairline transition-colors ${
+                  pinned.length > 0 ? 'border-accent/60 bg-accent/15 text-accent-soft' : 'text-dim hover:text-ink'
+                }`}
+              >
+                <Layers size={12} aria-hidden="true" />
+                {pinned.length > 0
+                  ? `${pinned.slice(0, 2).join(', ')}${pinned.length > 2 ? ` +${pinned.length - 2}` : ''} only`
+                  : 'All providers'}
+              </button>
+              {pinned.length > 0 && (
+                <button
+                  type="button"
+                  aria-label="Use all providers"
+                  title="Use all providers"
+                  onClick={() => onChangeProviders([])}
+                  className="grid size-7 place-items-center rounded-full text-muted hairline hover:text-ink"
+                >
+                  <X size={12} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          )}
         </div>
         {media && <Progress run={run} />}
-        {run.streams.length > 0 && (
+        {visibleStreams.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
             {/* Phones: filters wrap and Sort gets its own line. Wider: one scrollable row. */}
             <div
@@ -190,8 +239,19 @@ export function StreamPanel({ media, heading }: { media: DownloadMedia | null; h
           onSend={(s) => void sendStream(s)}
           onRetry={() => setNonce((n) => n + 1)}
           filtered={filter !== 'all'}
+          pinned={pinned}
+          onClearProviders={onChangeProviders ? () => onChangeProviders([]) : undefined}
         />
       </div>
+      {pickerOpen && media && onChangeProviders && (
+        <ProviderSheet
+          mediaType={media.type}
+          title={media.title}
+          value={pinned}
+          onChange={onChangeProviders}
+          onClose={() => setPickerOpen(false)}
+        />
+      )}
 
       {media && (
         <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-3 rounded-b-2xl border-t border-hairline bg-sunken/95 px-4 py-3.5 backdrop-blur sm:static sm:px-5">
@@ -298,11 +358,28 @@ function Body(props: {
   onSend: (s: Stream) => void;
   onRetry: () => void;
   filtered: boolean;
+  pinned: readonly string[];
+  onClearProviders?: () => void;
 }) {
-  const { media, run, rows } = props;
+  const { media, run, rows, pinned } = props;
   if (!media) return <Empty title="Pick an episode" detail="Streams load as soon as an episode is selected." />;
   if (run.status === 'failed') return <Empty title="Search interrupted" detail={run.error} onRetry={props.onRetry} />;
   if (run.status === 'done' && run.providers.length === 0) {
+    if (pinned.length > 0) {
+      return (
+        <Empty
+          title="Pinned provider is not available"
+          detail={`${pinned.join(', ')} is disabled or missing for this media type.`}
+          onRetry={props.onRetry}
+        >
+          {props.onClearProviders && (
+            <button type="button" onClick={props.onClearProviders} className="mt-1 text-sm font-medium text-accent-soft hover:text-white">
+              Use all providers
+            </button>
+          )}
+        </Empty>
+      );
+    }
     return (
       <Empty title="No providers enabled" detail="Add a Nuvio repository or a Stremio addon, or turn providers on in Settings.">
         <Link to="/settings" hash="providers" className="mt-1 text-sm font-medium text-accent-soft hover:text-white">
@@ -313,6 +390,21 @@ function Body(props: {
   }
   if (rows.length === 0) {
     if (run.status === 'running') return <RowSkeletons />;
+    if (!props.filtered && pinned.length > 0) {
+      return (
+        <Empty
+          title={`No streams from ${pinned.join(', ')}`}
+          detail="Try searching again, or switch back to all providers."
+          onRetry={props.onRetry}
+        >
+          {props.onClearProviders && (
+            <button type="button" onClick={props.onClearProviders} className="mt-1 text-sm font-medium text-accent-soft hover:text-white">
+              Use all providers
+            </button>
+          )}
+        </Empty>
+      );
+    }
     return (
       <Empty
         title={props.filtered ? 'Nothing matches this filter' : 'No streams found'}
@@ -471,6 +563,65 @@ function Empty({ title, detail, onRetry, children }: { title: string; detail?: s
           <RotateCw size={14} /> Search again
         </button>
       )}
+    </div>
+  );
+}
+
+function ProviderSheet({
+  mediaType,
+  title,
+  value,
+  onChange,
+  onClose,
+}: {
+  mediaType: DownloadMedia['type'];
+  title: string;
+  value: readonly string[];
+  onChange: (providers: string[]) => void;
+  onClose: () => void;
+}) {
+  const [draft, setDraft] = useState<string[]>([...value]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const apply = () => {
+    onChange(draft);
+    onClose();
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-6">
+      <div className="absolute inset-0 animate-fade-in bg-black/60 backdrop-blur-[2px]" onClick={onClose} aria-hidden="true" />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Providers for ${title}`}
+        className="relative flex max-h-[85dvh] w-full max-w-[460px] animate-fade-in flex-col gap-4 rounded-t-2xl bg-surface p-5 shadow-2xl shadow-black/60 hairline sm:rounded-2xl"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className="text-base font-semibold tracking-tight">Providers for {title}</h3>
+            <p className="text-[13px] text-muted">
+              Only the selected providers are searched and used for episodes and batch downloads of this series.
+            </p>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close" className="grid size-9 shrink-0 place-items-center rounded-lg text-muted hover:bg-white/6 hover:text-ink">
+            <X size={18} />
+          </button>
+        </div>
+        <ProviderPicker mediaType={mediaType} value={draft} onChange={setDraft} label="Allowed providers" />
+        <div className="flex gap-2.5 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))]">
+          <button type="button" onClick={apply} className="flex h-10 flex-1 items-center justify-center rounded-[10px] bg-ink px-4 text-sm font-semibold text-canvas hover:bg-white">
+            {draft.length > 0 ? `Use ${draft.length} selected` : 'Use all providers'}
+          </button>
+          <button type="button" onClick={onClose} className="h-10 rounded-[10px] px-4 text-sm text-silver hairline hover:text-white">
+            Cancel
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

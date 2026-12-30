@@ -202,6 +202,8 @@ function SeriesView({ detail }: { detail: TitleDetail }) {
               : null
           }
           heading={current ? `Streams · ${episodeCode(current.season, current.number)} ${current.title}` : 'Streams'}
+          selectedProviders={dl.seriesProviders}
+          onChangeProviders={dl.setSeriesProviders}
         />
       </main>
       <TitleDetails detail={detail} />

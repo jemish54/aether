@@ -43,6 +43,8 @@ export const BatchProfileSchema = Type.Object(
     /** Words that put a stream first (a release group, a codec) and words that rule one out. */
     preferTerms: Type.Array(Term, { maxItems: 12 }),
     avoidTerms: Type.Array(Term, { maxItems: 12 }),
+    /** Restrict to these providers (names, matched case-insensitively). Empty or omitted: any enabled provider. */
+    providers: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 120 }), { maxItems: 50 })),
     /** Keep to the source (provider) of the first episode that worked, so a season looks alike. */
     consistent: Type.Boolean(),
     retry: Type.Object(
@@ -183,6 +185,37 @@ export const BatchDefaultsSchema = Type.Object({ profile: BatchProfileSchema, mo
 /** Raise the size limit of a batch, so what it was waiting for can go through. */
 export const BatchSizeLimitBodySchema = Type.Object({ gb: Type.Number({ minimum: 0.05, maximum: 500 }) }, Strict);
 
+/** Providers pinned for a single series (names, matched case-insensitively). Empty: any enabled provider. */
+export const SeriesProvidersSchema = Type.Object(
+  { providers: Type.Array(Type.String({ minLength: 1, maxLength: 120 }), { maxItems: 50 }) },
+  Strict,
+);
+export type SeriesProviders = Static<typeof SeriesProvidersSchema>;
+
+/** Deduplicates provider names case-insensitively while keeping the first casing. */
+export function normalizeProviders(list?: readonly string[]): string[] {
+  if (!list?.length) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of list) {
+    const name = raw.trim().slice(0, 120);
+    const key = name.toLowerCase();
+    if (!name || seen.has(key)) continue;
+    seen.add(key);
+    out.push(name);
+    if (out.length >= 50) break;
+  }
+  return out;
+}
+
+/** Does a stream come from one of `allowed` providers (primary or credited duplicate)? */
+export function matchesProviders(s: Pick<Stream, 'provider' | 'alsoFrom'>, allowed: readonly string[]): boolean {
+  if (allowed.length === 0) return true;
+  const wanted = new Set(allowed.map((p) => p.trim().toLowerCase()).filter(Boolean));
+  if (wanted.size === 0) return true;
+  return wanted.has(s.provider.toLowerCase()) || s.alsoFrom.some((n) => wanted.has(n.toLowerCase()));
+}
+
 // ─── choosing a stream ──────────────────────────────────────────────────────
 
 const GB = 1024 ** 3;
@@ -190,6 +223,7 @@ const GB = 1024 ** 3;
 /** Why streams were turned down, for the "nothing fits" message. */
 export interface Rejections {
   broken: number;
+  provider: number;
   protocol: number;
   resolution: number;
   tooBig: number;
@@ -202,7 +236,7 @@ export interface Rejections {
   avoided: number;
   tried: number;
 }
-const emptyRejections = (): Rejections => ({ broken: 0, protocol: 0, resolution: 0, tooBig: 0, tooSmall: 0, unknownSize: 0, seeders: 0, language: 0, unlabeled: 0, avoided: 0, tried: 0 });
+const emptyRejections = (): Rejections => ({ broken: 0, provider: 0, protocol: 0, resolution: 0, tooBig: 0, tooSmall: 0, unknownSize: 0, seeders: 0, language: 0, unlabeled: 0, avoided: 0, tried: 0 });
 
 export interface Ranked {
   /** Best first. */
@@ -240,6 +274,7 @@ export function rankStreams(streams: readonly Stream[], profile: BatchProfile, c
   const sized = profile.minSizeGb !== null || profile.maxSizeGb !== null;
   const avoid = profile.avoidTerms.map((t) => t.trim()).filter(Boolean);
   const prefer = profile.preferTerms.map((t) => t.trim()).filter(Boolean);
+  const allowedProviders = normalizeProviders(profile.providers);
 
   const no = (why: keyof Rejections): false => {
     rejected[why]++;
@@ -248,6 +283,7 @@ export function rankStreams(streams: readonly Stream[], profile: BatchProfile, c
   const kept = streams.filter((s) => {
     if (ctx.tried?.has(s.url)) return no('tried');
     if (!isSendable(s) || !isTrusted(s)) return no('broken');
+    if (allowedProviders.length > 0 && !matchesProviders(s, allowedProviders)) return no('provider');
     if (!(profile.protocols as readonly Protocol[]).includes(s.protocol)) return no('protocol');
     const rank = BATCH_RANK[s.resolution];
     if (s.resolution === 'CAM' || (min !== null && rank < min) || (max !== null && rank > max)) return no('resolution');
@@ -293,6 +329,7 @@ export function explainRejections(r: Ranked, profile: BatchProfile): string {
   const parts: string[] = [];
   const add = (n: number, text: string) => n > 0 && parts.push(`${n} ${text}`);
   add(r.rejected.broken, r.rejected.broken === 1 ? 'broken link' : 'broken links');
+  add(r.rejected.provider, 'from other providers');
   add(r.rejected.tooBig, `over ${profile.maxSizeGb} GB`);
   add(r.rejected.tooSmall, `under ${profile.minSizeGb} GB`);
   add(r.rejected.resolution, 'outside the quality range');

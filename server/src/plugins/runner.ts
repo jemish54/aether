@@ -34,6 +34,8 @@ export interface RunOptions {
   imdbId?: () => Promise<string | null>;
   /** Providers running at once (tests lower it). */
   concurrency?: number;
+  /** Limit this run to these providers (names, ids or keys, matched case-insensitively). */
+  providers?: readonly string[];
 }
 
 const hostOf = (url: string): string | null => {
@@ -54,7 +56,19 @@ const hostOf = (url: string): string | null => {
  */
 export async function runStreams(registry: PluginRegistry, query: StreamQuery, opts: RunOptions): Promise<StreamEvents['done']> {
   const started = performance.now();
-  const providers = await registry.runnable(query.type);
+  const allProviders = await registry.runnable(query.type);
+  const wanted = new Set((opts.providers ?? []).map((x) => x.trim().toLowerCase()).filter(Boolean));
+  const providers =
+    wanted.size === 0
+      ? allProviders
+      : allProviders.filter(
+          (p) =>
+            wanted.has(p.name.toLowerCase()) ||
+            wanted.has(p.id.toLowerCase()) ||
+            wanted.has(p.key.toLowerCase()) ||
+            (p.kind === 'nuvio' &&
+              p.fallbacks.some((fk) => wanted.has(fk.toLowerCase()) || wanted.has((fk.split(':').pop() ?? '').toLowerCase()))),
+        );
   opts.emit('start', { providers: providers.map((p) => ({ key: p.key, name: p.name })), timeoutMs: opts.timeoutMs });
 
   const checker = new LinkChecker({ signal: opts.signal, emit: (d) => opts.emit('stream:check', d) });

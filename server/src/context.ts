@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { join } from 'node:path';
 import type { Settings, Stream, StreamQuery } from '@aether/shared';
 import { HomeStore } from './config/home.js';
+import { SeriesProvidersStore } from './config/series-providers.js';
 import { ConfigStore, defaultsFromEnv } from './config/store.js';
 import type { Env } from './env.js';
 import { MAX_CONCURRENT_PROVIDERS, runStreams } from './plugins/runner.js';
@@ -23,6 +24,7 @@ export interface AppContext {
   env: Env;
   config: ConfigStore;
   home: HomeStore;
+  seriesProviders: SeriesProvidersStore;
   plugins: PluginRegistry;
   tmdb: TmdbClient;
   silo: SiloService;
@@ -38,6 +40,7 @@ export interface AppContext {
 export async function createContext(env: Env, envVars: Record<string, string | undefined> = process.env): Promise<AppContext> {
   const config = await ConfigStore.open(join(env.dataDir, 'config.json'), defaultsFromEnv(envVars));
   const home = await HomeStore.open(join(env.dataDir, 'home.json'));
+  const seriesProviders = await SeriesProvidersStore.open(join(env.dataDir, 'series-providers.json'));
   const plugins = await PluginRegistry.open(env.dataDir, config);
   const settings = () => config.settings;
   const tmdb = new TmdbClient(settings, envVars.TMDB_API_BASE?.replace(/\/+$/, '') || TMDB_API);
@@ -53,12 +56,13 @@ export async function createContext(env: Env, envVars: Record<string, string | u
   const concurrency = Number.parseInt(envVars.PROVIDER_CONCURRENCY ?? '', 10);
   const providerConcurrency = Number.isInteger(concurrency) && concurrency >= 1 && concurrency <= 512 ? concurrency : MAX_CONCURRENT_PROVIDERS;
   // A batch asks the providers the way the stream panel does, and keeps what they find.
-  const search = async (query: StreamQuery, signal: AbortSignal): Promise<Stream[]> => {
+  const search = async (query: StreamQuery, signal: AbortSignal, providers?: readonly string[]): Promise<Stream[]> => {
     const found = new Map<string, Stream>();
     await runStreams(plugins, query, {
       timeoutMs: config.settings.providerTimeoutMs,
       signal,
       concurrency: providerConcurrency,
+      providers,
       imdbId: async () => (await tmdb.detail(query.type, Number(query.tmdbId))).imdbId,
       log: { debug() {}, warn() {} },
       emit: (event, data) => {
@@ -83,5 +87,5 @@ export async function createContext(env: Env, envVars: Record<string, string | u
   const batches = await BatchService.open(env.dataDir, { gopeed, transfers, search });
   const library = await LibraryService.open(env.dataDir, settings, tmdb, transfers, silo);
   library.hooks = { removed: (r) => batches.libraryRemoved(r), impact: (r) => batches.libraryImpact(r) };
-  return { env, config, home, plugins, tmdb, silo, gopeed, transfers, batches, library, events, providerConcurrency };
+  return { env, config, home, seriesProviders, plugins, tmdb, silo, gopeed, transfers, batches, library, events, providerConcurrency };
 }

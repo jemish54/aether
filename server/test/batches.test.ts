@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_BATCH_PROFILE, DEFAULT_MOVIE_PROFILE, explainRejections, rankStreams, retryDelayMs, type BatchProfile, type DownloadBody, type Stream } from '@aether/shared';
 import { BatchService, type BatchDeps } from '../src/services/batches.js';
+import { SeriesProvidersStore } from '../src/config/series-providers.js';
+import { runStreams } from '../src/plugins/runner.js';
+import type { PluginRegistry, RunnableProvider } from '../src/plugins/registry.js';
 import { makeApp } from './helpers.js';
 
 const GB = 1024 ** 3;
@@ -432,4 +435,95 @@ test('the API serves both default profiles and a size-limit change', async (ctx)
   const raised = await t.app.inject({ method: 'POST', url: `/api/batches/${id}/size-limit`, payload: { gb: 9.5 } });
   assert.equal(raised.json().profile.maxSizeGb, 9.5);
   assert.equal((await t.app.inject({ method: 'POST', url: `/api/batches/${id}/size-limit`, payload: { gb: 0 } })).statusCode, 400);
+});
+
+test('provider filter restricts ranking, keeps credited duplicates, and explains rejections', () => {
+  const hd = stream({ provider: 'HdHub', url: 'https://cdn.example/hd.mkv' });
+  const other = stream({ provider: 'Torrentio', url: 'magnet:?xt=urn:btih:abc', protocol: 'torrent' });
+  const shared = stream({ provider: 'Other', alsoFrom: ['HdHub'], url: 'https://cdn.example/shared.mkv' });
+  const p = profile({ providers: ['hdhub'] });
+  const ranked = rankStreams([other, hd, shared], p);
+  assert.deepEqual(urls(ranked), [hd.url, shared.url]);
+  assert.equal(ranked.rejected.provider, 1);
+  assert.match(explainRejections(rankStreams([other], p), p), /1 from other providers/);
+  assert.deepEqual(urls(rankStreams([other, hd], profile({ providers: [] }))), [hd.url, other.url], 'empty list allows every provider');
+});
+
+test('a batch passes its selected providers to search and ignores other providers', async (ctx) => {
+  const dir = await mkdtemp(join(tmpdir(), 'aether-batch-prov-'));
+  ctx.after(() => rm(dir, { recursive: true, force: true }));
+  const seenProviders: (readonly string[] | undefined)[] = [];
+  const svc = await BatchService.open(dir, {
+    gopeed: { configured: true, list: async () => [] },
+    transfers: { create: async () => ({ taskId: 't1' } as never), action: async () => {} },
+    search: async (_q, _sig, providers) => {
+      seenProviders.push(providers);
+      return [
+        stream({ provider: 'Torrentio', url: 'https://cdn.example/wrong.mkv' }),
+        stream({ provider: 'HdHub', url: 'https://cdn.example/right.mkv' }),
+      ];
+    },
+  });
+  ctx.after(() => svc.close());
+  const b = await svc.create({
+    tmdbId: 220542,
+    title: 'The Apothecary Diaries',
+    year: '2023',
+    items: [{ season: 1, episode: 4, title: 'The Threat' }],
+    profile: profile({ providers: ['HdHub'] }),
+  });
+  await svc.tick();
+  await svc.idle();
+  assert.deepEqual(seenProviders, [['HdHub']]);
+  assert.equal(svc.get(b.id).items[0]?.chosen?.provider, 'HdHub');
+});
+
+test('runStreams only runs the requested providers', async () => {
+  const fake = (id: string, name: string, fallbacks: string[] = []): RunnableProvider => ({
+    kind: 'stremio',
+    key: `https://example.test/${id}/manifest.json:${id}`,
+    id,
+    name,
+    manifestUrl: `https://example.test/${id}/manifest.json`,
+    addon: { id, name, types: ['tv'], idPrefixes: ['tt'], hasStreams: true } as never,
+    ...(fallbacks.length ? { fallbacks } : {}),
+  });
+  const registry = {
+    runnable: async () => [fake('hdhub', 'HdHub'), fake('torrentio', 'Torrentio')],
+    copy: async () => null,
+    noteFound: () => {},
+  } as unknown as PluginRegistry;
+  const started: { key: string; name: string }[] = [];
+  await runStreams(registry, { tmdbId: '220542', type: 'tv', season: 1, episode: 4 }, {
+    timeoutMs: 1000,
+    signal: AbortSignal.abort(),
+    log: { debug() {}, warn() {} },
+    providers: ['hdhub'],
+    emit: (event, data) => {
+      if (event === 'start') started.push(...(data as { providers: { key: string; name: string }[] }).providers);
+    },
+  });
+  assert.deepEqual(started.map((p) => p.name), ['HdHub']);
+});
+
+test('series provider pins persist, deduplicate, and clear over the API', async (ctx) => {
+  const t = await makeApp();
+  ctx.after(async () => (await t.ctx.batches.close(), t.close()));
+  assert.deepEqual((await t.app.inject('/api/series/220542/providers')).json(), { providers: [] });
+  const saved = await t.app.inject({
+    method: 'PUT',
+    url: '/api/series/220542/providers',
+    payload: { providers: ['HdHub', ' hdhub ', '4KHDHub'] },
+  });
+  assert.equal(saved.statusCode, 200);
+  assert.deepEqual(saved.json(), { providers: ['HdHub', '4KHDHub'] });
+  const reopened = await SeriesProvidersStore.open(join(t.ctx.env.dataDir, 'series-providers.json'));
+  assert.deepEqual(reopened.get(220542), ['HdHub', '4KHDHub']);
+  const cleared = await t.app.inject({
+    method: 'PUT',
+    url: '/api/series/220542/providers',
+    payload: { providers: [] },
+  });
+  assert.deepEqual(cleared.json(), { providers: [] });
+  assert.deepEqual((await t.app.inject('/api/series/220542/providers')).json(), { providers: [] });
 });

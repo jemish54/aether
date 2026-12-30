@@ -5,6 +5,7 @@ import {
   BATCH_RESOLUTIONS,
   DEFAULT_BATCH_PROFILE,
   DEFAULT_MOVIE_PROFILE,
+  normalizeProviders,
   type BatchProfile,
   type BatchResolution,
   type Episode,
@@ -14,6 +15,7 @@ import { describeProfile, planBatch, defaultScope, useBatchActions, type Scope }
 import { toast } from '../lib/toast';
 import { openTransfers } from '../lib/ui';
 import { inputClass } from './Field';
+import { ProviderPicker } from './ProviderPicker';
 import { Switch } from './Switch';
 
 const SIZE_STEPS: { label: string; gb: number | null }[] = [
@@ -78,6 +80,7 @@ export function BatchDialog({
   have = () => false,
   pending = () => false,
   initialSeasons = [],
+  onSaveSeriesProviders,
   onClose,
 }: {
   /** A single film: no seasons or episodes to choose, and film-sized limits. */
@@ -93,12 +96,15 @@ export function BatchDialog({
   pending?: (season: number, episode: number) => boolean;
   /** Seasons ticked at the start (the one being viewed, or all). */
   initialSeasons?: number[];
+  /** Called when the user chooses to keep the selected providers for this series. */
+  onSaveSeriesProviders?: (providers: string[]) => Promise<void> | void;
   onClose: () => void;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const [profile, setProfile] = useState<BatchProfile>(defaults);
   const [scope, setScope] = useState<Scope>(() => defaultScope(initialSeasons));
   const [saveDefault, setSaveDefault] = useState(false);
+  const [saveSeriesProviders, setSaveSeriesProviders] = useState(false);
   const [preferText, setPreferText] = useState(defaults.preferTerms.join(', '));
   const [avoidText, setAvoidText] = useState(defaults.avoidTerms.join(', '));
   const [maxText, setMaxText] = useState(defaults.maxSizeGb === null ? '' : String(defaults.maxSizeGb));
@@ -139,7 +145,7 @@ export function BatchDialog({
   const ready = plan.items.length > 0 && !plan.tooMany && sizeOk && rangeOk && profile.protocols.length > 0;
 
   const applyPreset = (p: (typeof PRESETS)[number]) => {
-    const next: BatchProfile = { ...baseProfile, ...p.patch, retry: profile.retry };
+    const next: BatchProfile = { ...baseProfile, ...p.patch, providers: profile.providers, retry: profile.retry };
     setProfile(next);
     setMaxText(next.maxSizeGb === null ? '' : String(next.maxSizeGb));
     setMinText('');
@@ -158,14 +164,19 @@ export function BatchDialog({
     patch({ languages: profile.languages.includes(lang) ? profile.languages.filter((l) => l !== lang) : [...profile.languages, lang].slice(0, 12) });
 
   async function start() {
+    const selectedProviders = normalizeProviders(profile.providers);
     const final: BatchProfile = {
       ...profile,
+      providers: selectedProviders.length > 0 ? selectedProviders : undefined,
       maxSizeGb: maxGb ?? null,
       minSizeGb: minGb ?? null,
       preferTerms: parseTerms(preferText),
       avoidTerms: parseTerms(avoidText),
     };
     try {
+      if (!movie && onSaveSeriesProviders && saveSeriesProviders) {
+        await onSaveSeriesProviders(selectedProviders);
+      }
       const batch = await create.mutateAsync({ kind: movie ? 'movie' : 'tv', tmdbId, title, year, items: plan.items, profile: final, saveAsDefault: saveDefault });
       toast({
         tone: 'ok',
@@ -318,6 +329,22 @@ export function BatchDialog({
               <Field label="Fewest seeders for a torrent" value={String(profile.minSeeders)} onChange={(v) => patch({ minSeeders: Math.min(10_000, Number(v.replace(/\D/g, '')) || 0) })} placeholder="0" />
             )}
             {!movie && <Toggle label="Keep to the same source across episodes, so the season looks alike" on={profile.consistent} set={(v) => patch({ consistent: v })} />}
+            <div className="pt-1">
+              <ProviderPicker
+                mediaType={movie ? 'movie' : 'tv'}
+                value={profile.providers ?? []}
+                onChange={(providers) => patch({ providers })}
+                label="Specific providers"
+                hint={
+                  movie
+                    ? 'Leave empty to search every enabled provider, or pick the ones to use for this film.'
+                    : 'Leave empty to search every enabled provider, or pick the ones to use for this series.'
+                }
+              />
+            </div>
+            {!movie && onSaveSeriesProviders && (
+              <Toggle label="Keep these providers for this series" on={saveSeriesProviders} set={setSaveSeriesProviders} />
+            )}
           </Group>
 
           <Group title="Fine tuning" hint="Words are matched in the release name, comma separated.">

@@ -18,6 +18,7 @@ export function describeProfile(p: BatchProfile): string {
   else if (p.maxSizeGb !== null) parts.push(`up to ${GB(p.maxSizeGb)}`);
   else if (p.minSizeGb !== null) parts.push(`at least ${GB(p.minSizeGb)}`);
   if (p.languages.length) parts.push(`${p.languages.slice(0, 2).join(', ')}${p.languages.length > 2 ? '…' : ''}${p.onlyLanguages ? ' only' : ' audio'}`);
+  if (p.providers?.length) parts.push(`${p.providers.slice(0, 2).join(', ')}${p.providers.length > 2 ? ` +${p.providers.length - 2}` : ''} only`);
   return parts.join(' · ');
 }
 
